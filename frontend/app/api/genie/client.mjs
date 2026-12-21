@@ -10,8 +10,13 @@ export async function rest(path, method, body, authorization) {
     cache: 'no-store',
   })
   const data = await response.json()
-  if (!response.ok)
-    throw Error(data.detail?.reasons?.join(', ') || JSON.stringify(data.detail))
+  if (!response.ok) {
+    const error = Error(
+      data.detail?.reasons?.join(', ') || JSON.stringify(data.detail),
+    )
+    error.status = response.status
+    throw error
+  }
   return data
 }
 

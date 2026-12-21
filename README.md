@@ -50,7 +50,7 @@ Configure Streamable HTTP at `$base/mcp` with the header `Authorization: Bearer 
 - preview_order creates a confirmation_id. Ask the customer before calling place_order with that ID. An external evaluation host attests consent through this call. If second_confirmation is true, ask again and retry with high_value_approved=true. The web client records approval separately.
 - track_order and cancel_order take order_id.
 
-Run `node frontend/smoke.mjs` against the default local API during restaurant hours or set TWIGGY_API to your gateway origin. This real SDK client uses two identities and cancels one simulated order.
+Run `node frontend/smoke.mjs` against the default local API during Mumbai restaurant hours or set TWIGGY_API to your gateway origin. This real SDK client uses two identities and cancels one simulated order.
 
 ## Reproduce the evaluation
 
@@ -59,6 +59,7 @@ Keep the model running. From a second PowerShell 7 terminal run the following ag
 ```powershell
 & .venv/Scripts/python.exe -m unittest
 ./evaluate.ps1
+node --test frontend/security.test.mjs
 node frontend/web-smoke.mjs
 ```
 
@@ -66,17 +67,22 @@ The evaluation starts its own server on port 8011 with a fixed restaurant clock 
 
 | Local run | Result |
 |---|---:|
-| Backend tests | 10/10 |
+| Backend tests | 26/26 |
+| Gateway security checks | 8/8 |
 | Task success | 33/40 (82.5%) |
 | Detected constraint violations | 0 |
 | Mean MCP calls per intent | 9.68 |
-| Mean latency | 1,453.8 ms |
+| Mean latency | 1,661.45 ms |
 | Local model calls | 34 |
 | External inference cost | $0 |
 
 [Per-intent results](eval-results.json) include all failures, tool names, model plans and elapsed times. Mean calls exclude the deliberate negative checkout probe and REST calls. Latency includes account setup and verification. Cost excludes hardware and electricity. A previous corrected run also passed 33/40 at 1,463.25 ms. Six ambiguous turns used deterministic clarification.
 
 Failures remain in the denominator. ID 1 had no eligible spicy meal within 30 minutes at the default destination. ID 5 requested ten paneer biryanis in Pune under a ₹400 profile cap, preventing a high-value quote. ID 6 named a restaurant absent from the catalog. IDs 15 and 29 lacked an available chicken biryani match. IDs 20 and 34 lacked a qualifying dessert. A separate backend test covers high-value approval and another covers injected descriptions. These metrics are local checks and do not predict hidden-test scores.
+
+## Security review
+
+Read the [local test results and remaining release checks](SECURITY.md) before deployment.
 
 ## Deployment
 

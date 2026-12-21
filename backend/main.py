@@ -1,19 +1,24 @@
+import asyncio
+import logging
+import os
 from contextlib import asynccontextmanager
-from time import time
-
-from mcp.server.fastmcp import FastMCP, Context
-from fastapi.responses import JSONResponse
-
-
 from datetime import datetime
+from functools import wraps
 from secrets import token_urlsafe
 from threading import RLock
-
+from time import time
+from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import Field
+from mcp.server.fastmcp import Context, FastMCP
+from psycopg.types.json import Jsonb
+from pydantic import Field, StrictBool, StrictInt
+from starlette.concurrency import run_in_threadpool
 
+from . import contracts, store
 from .commerce import (
     IST,
     Input,
@@ -28,19 +33,14 @@ from .commerce import (
     travel,
 )
 
-import asyncio
-import logging
-import os
-from functools import wraps
-from typing import Literal
-
-from pydantic import StrictBool, StrictInt
-from psycopg.types.json import Jsonb
-from starlette.concurrency import run_in_threadpool
-from . import store, contracts
-
 app = FastAPI(title="Twiggy Genie • simulation")
 lock = RLock()
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(request, error):
+    # Never return the submitted body, passwords or arbitrary validation inputs.
+    return JSONResponse({"detail": "Invalid request fields"}, status_code=422)
 
 
 class Credentials(Input):
@@ -343,7 +343,10 @@ async def protect_mcp(request, call_next):
             await run_in_threadpool(validate, parts[1])
         except HTTPException:
             return JSONResponse({"detail": "Unauthorized"}, status_code=401)
-    return await call_next(request)
+    response = await call_next(request)
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 class Approval(Input):

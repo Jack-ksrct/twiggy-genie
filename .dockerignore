@@ -4,6 +4,8 @@
 !backend/*.py
 !frontend/
 !frontend/package*.json
+!frontend/proxy.js
+!frontend/next.config.mjs
 !frontend/app/
 !frontend/app/**
 !runtime/
@@ -12,3 +14,5 @@
 !runtime/gateway.mjs
 !runtime/deps/
 !runtime/deps/model.mjs
+!runtime/linux/
+!runtime/linux/package*.json

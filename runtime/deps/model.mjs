@@ -47,6 +47,7 @@ async function plan(text) {
   }
 }
 let queue = Promise.resolve()
+let pending = 0
 createServer(async (req, res) => {
   if (req.method !== 'POST' || req.url !== '/plan' || req.headers.origin) {
     res.writeHead(403).end()
@@ -63,7 +64,16 @@ createServer(async (req, res) => {
   try {
     const { text } = JSON.parse(data)
     if (typeof text !== 'string' || text.length > 500) throw Error()
-    const task = queue.then(() => plan(text))
+    if (pending >= 4) {
+      res.writeHead(503, { 'Retry-After': '5' }).end()
+      return
+    }
+    pending++
+    const task = queue
+      .then(() => plan(text))
+      .finally(() => {
+        pending--
+      })
     queue = task.catch(() => {})
     const answer = await task
     res

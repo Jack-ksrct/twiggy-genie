@@ -6,7 +6,7 @@ const login = async () =>
     await rest(
       '/api/eval/token',
       'POST',
-      { city: 'Bengaluru', diet: 'veg', lat: 12.9716, lng: 77.5946 },
+      { city: 'Mumbai', diet: 'veg', lat: 19.076, lng: 72.8777 },
       '',
     )
   ).token
@@ -20,6 +20,12 @@ const call = async (name, args = {}) => {
   return r.structuredContent ?? JSON.parse(r.content[0].text)
 }
 const r = (await call('search_restaurants')).restaurants[0]
+if (!r) {
+  await c.close()
+  throw Error(
+    'No eligible restaurant is currently open. Use the evaluation server for a fixed 19:00 IST clock.',
+  )
+}
 const d = (await call('get_menu', { restaurant_id: r.id })).dishes[0]
 await call('add_to_cart', { restaurant_id: r.id, dish_id: d.id, quantity: 1 })
 const { confirmation_id } = await call('preview_order')

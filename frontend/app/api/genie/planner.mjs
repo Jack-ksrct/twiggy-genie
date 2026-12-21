@@ -136,6 +136,13 @@ export async function runTurn(auth, text, emit = () => {}) {
       )
     const named = t.match(/\bfrom (.+?)(?:,|$)/)?.[1]
     const { restaurants } = await call('search_restaurants', {})
+    if (!restaurants.length && !named) {
+      return done(
+        'unavailable',
+        `I couldn’t find an open kitchen in ${me.profile.city} that meets your limits. Check your delivery city or try again later.`,
+        { limits },
+      )
+    }
     const active = restaurants.filter(
       (r) =>
         (!named || r.name.toLowerCase() === named) &&

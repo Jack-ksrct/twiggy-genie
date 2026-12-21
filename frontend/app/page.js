@@ -15,15 +15,15 @@ import {
   SlidersHorizontal,
   X,
   Leaf,
-  Sparkles,
+  Soup,
+  Clock3,
   Check,
-  RotateCcw,
   Terminal,
   LoaderCircle,
   Trash2,
   ShieldCheck,
 } from 'lucide-react'
-import Genie from './Genie'
+import Genie, { Tiffin } from './Genie'
 import {
   cities,
   defaults,
@@ -31,18 +31,72 @@ import {
   money,
   line,
   api,
-  parse,
   rank,
   matches,
 } from './agent.mjs'
 
 const prompts = [
   [Flame, 'Something spicy', 'Spicy food under ₹300', 'orange'],
-  [Timer, 'Quick delivery', 'Food within 30 minutes', 'green'],
-  [IndianRupee, 'Budget bites', 'Meals under ₹200', 'blue'],
-  [Star, 'Top rated', 'Show me top rated dishes', 'gold'],
+  [Timer, 'In a hurry?', 'Food within 30 minutes', 'green'],
+  [IndianRupee, 'Pocket-friendly', 'Meals under ₹200', 'blue'],
+  [Star, 'Local favourites', 'Show me top rated dishes', 'gold'],
 ]
 const empty = { items: [], total_paise: 0 }
+const orderLabels = {
+  PLACED: 'Order placed',
+  ACCEPTED: 'Accepted by the kitchen',
+  PREPARING: 'In the kitchen',
+  OUT_FOR_DELIVERY: 'On the way',
+  DELIVERED: 'Delivered',
+  CANCELLED: 'Cancelled',
+}
+
+function MealDialog({ title, close, children }) {
+  const ref = useRef(null)
+  useEffect(() => {
+    const dialog = ref.current
+    dialog.showModal()
+    return () => dialog.close()
+  }, [])
+  return (
+    <dialog ref={ref} aria-label={title} onCancel={close}>
+      {children}
+    </dialog>
+  )
+}
+
+function QuoteActions({ quote, send, review }) {
+  const remaining = () =>
+    Math.max(0, Math.ceil(quote.expires - Date.now() / 1000))
+  const [seconds, setSeconds] = useState(remaining)
+  useEffect(() => {
+    const interval = setInterval(() => setSeconds(remaining()), 1000)
+    return () => clearInterval(interval)
+  }, [quote.expires])
+  if (!seconds)
+    return (
+      <div className="actions">
+        <small>This bill expired.</small>
+        <button className="primary" onClick={review}>
+          Check the latest price
+        </button>
+      </div>
+    )
+  return (
+    <div className="actions">
+      <small aria-live="off">
+        <Clock3 size={14} /> {Math.floor(seconds / 60)}:
+        {String(seconds % 60).padStart(2, '0')} left
+      </small>
+      <button onClick={() => send('No')}>Go back</button>
+      <button className="primary" onClick={() => send('Yes')}>
+        {quote.extra ? 'Confirm again' : 'Yes, place order'} ·{' '}
+        {money(quote.receipt.total_paise)}
+      </button>
+    </div>
+  )
+}
+
 function Account({ email, close, done, history }) {
   const [signup, setSignup] = useState(false),
     [error, setError] = useState(''),
@@ -76,7 +130,7 @@ function Account({ email, close, done, history }) {
     }
   }
   return (
-    <div className="shade">
+    <MealDialog title="Account" close={close}>
       <form onSubmit={submit}>
         <div className="row">
           <h2>
@@ -89,7 +143,7 @@ function Account({ email, close, done, history }) {
         {email ? (
           <>
             <p>{email}</p>
-            <label>Recent orders</label>
+            <h3 className="recent">Recent orders</h3>
             {history.length ? (
               history.map((o) => (
                 <div key={o.order_id} className="item">
@@ -97,7 +151,7 @@ function Account({ email, close, done, history }) {
                     .map((d) => d.quantity + ' × ' + d.name)
                     .join(', ')}
                   <small>
-                    {o.status} · {money(o.receipt.total_paise)}
+                    {orderLabels[o.status]} · {money(o.receipt.total_paise)}
                   </small>
                 </div>
               ))
@@ -138,8 +192,8 @@ function Account({ email, close, done, history }) {
                   <input name="address" required maxLength={220} />
                 </label>
                 <small>
-                  Starts with vegetarian preferences and a ₹500 cap. Update them
-                  before ordering.
+                  We’ll start with vegetarian meals up to ₹500. You can change
+                  both in Meal preferences.
                 </small>
               </>
             )}
@@ -160,14 +214,14 @@ function Account({ email, close, done, history }) {
           {email ? 'Sign out' : signup ? 'Sign up' : 'Sign in'}
         </button>
       </form>
-    </div>
+    </MealDialog>
   )
 }
 
 function Profile({ profile, close, save }) {
   const [p, set] = useState(profile)
   return (
-    <div className="shade">
+    <MealDialog title="Meal preferences" close={close}>
       <form
         onSubmit={(e) => {
           e.preventDefault()
@@ -208,7 +262,10 @@ function Profile({ profile, close, save }) {
             onChange={(e) => set({ ...p, address: e.target.value })}
           />
         </label>
-        <small>ETA uses these coordinates. Defaults are the city centre.</small>
+        <small>
+          Delivery times use the coordinates below. They start at the city
+          centre.
+        </small>
         <div className="coords">
           {['lat', 'lng'].map((k) => (
             <label key={k}>
@@ -253,41 +310,44 @@ function Profile({ profile, close, save }) {
             onChange={(e) => set({ ...p, budget: Number(e.target.value) })}
           />
         </label>
-        <label>Exclude allergens</label>
-        <div className="wrap">
-          {[
-            'peanut',
-            'tree_nut',
-            'egg',
-            'dairy',
-            'soy',
-            'gluten',
-            'shellfish',
-          ].map((a) => (
-            <button
-              key={a}
-              type="button"
-              aria-pressed={p.allergens.includes(a)}
-              onClick={() =>
-                set({
-                  ...p,
-                  allergens: p.allergens.includes(a)
-                    ? p.allergens.filter((k) => k !== a)
-                    : [...p.allergens, a],
-                })
-              }
-            >
-              {a.replace('_', ' ')}
-            </button>
-          ))}
-        </div>
+        <fieldset>
+          <legend>Allergens to avoid</legend>
+          <div className="wrap">
+            {[
+              'peanut',
+              'tree_nut',
+              'egg',
+              'dairy',
+              'soy',
+              'gluten',
+              'shellfish',
+            ].map((a) => (
+              <button
+                key={a}
+                type="button"
+                aria-pressed={p.allergens.includes(a)}
+                onClick={() =>
+                  set({
+                    ...p,
+                    allergens: p.allergens.includes(a)
+                      ? p.allergens.filter((k) => k !== a)
+                      : [...p.allergens, a],
+                  })
+                }
+              >
+                {p.allergens.includes(a) && <Check size={14} />}
+                {a.replace('_', ' ')}
+              </button>
+            ))}
+          </div>
+        </fieldset>
         <p className="note">
-          Menu tags may be incomplete. Saving resets the current chat and cart.
-          Order history stays saved.
+          Menus may omit allergens. Saving clears this chat and cart, but keeps
+          your order history.
         </p>
         <button className="primary">Save preferences</button>
       </form>
-    </div>
+    </MealDialog>
   )
 }
 
@@ -320,7 +380,7 @@ export default function Page() {
       const message = e.message
       say(
         /BUDGET/.test(message)
-          ? 'That exceeds your budget. Try a smaller quantity or a cheaper dish.'
+          ? 'That would go over your budget. Try fewer servings or a cheaper dish.'
           : /401|Unauthorized|expired token/.test(message)
             ? 'Your session expired. Start a new chat to reconnect.'
             : /PREVIEW_REQUIRED|BILL_CHANGED/.test(message)
@@ -408,7 +468,9 @@ export default function Page() {
     const items = cart.items.filter((x) => x.id !== d.id)
     if (q) items.push({ ...d, quantity: q })
     if (items.some((x) => x.restaurant_id !== d.restaurant_id))
-      return say('One restaurant per cart. Clear your cart before switching.')
+      return say(
+        'Your cart is with another restaurant. Remove those items first if you’d like to switch.',
+      )
     if (q) check(items)
     const c = add
       ? await call('add_to_cart', line(d, 1))
@@ -437,10 +499,10 @@ export default function Page() {
     check(cart.items)
     const q = await call('preview_order')
     if (q.receipt.estimated_minutes > filters.eta)
-      return say('This delivery would exceed your time limit.')
+      return say('This would arrive later than you asked. Try a quicker dish.')
     setQuote(q)
     setCart(q.receipt)
-    say('Review your bill below. Say “yes” to place this simulated order.', {
+    say('Does this bill look right? Say “yes” to place the demo order.', {
       bill: q.receipt,
       tools: 'preview_order',
     })
@@ -454,15 +516,18 @@ export default function Page() {
     })
     if (result.second_confirmation) {
       setQuote({ ...quote, extra: true })
-      return say('This bill exceeds ₹2,000. Please confirm a second time.', {
-        tools: 'place_order',
-      })
+      return say(
+        'Your total is over ₹2,000. Please confirm once more to place the order.',
+        {
+          tools: 'place_order',
+        },
+      )
     }
     setOrder(result)
     setQuote(null)
     setCart(empty)
     setFilters({})
-    say('Your simulated order is placed. I’ll keep the status updated here.', {
+    say('Your demo order is in. I’ll keep you posted here.', {
       tools: 'place_order',
     })
   }
@@ -547,7 +612,7 @@ export default function Page() {
       if (/^(track|track order|where is my order)$/.test(t) && order) {
         const result = await call('track_order', { order_id: order.order_id })
         setOrder(result)
-        return say(result.status.replaceAll('_', ' '), { tools: 'track_order' })
+        return say(orderLabels[result.status], { tools: 'track_order' })
       }
       if (/^(checkout|review|preview|review order|preview order)$/.test(t))
         return review()
@@ -648,8 +713,20 @@ export default function Page() {
   }
   const edit = (d, q) => run(() => change(d, q))
   const count = cart.items.reduce((s, d) => s + d.quantity, 0)
+  const cityButton = (
+    <button
+      className="city"
+      disabled={busy || !token}
+      onClick={() => setModal(true)}
+    >
+      <MapPin size={17} />
+      {profile.city}
+      <ChevronDown size={15} />
+    </button>
+  )
   const preferences = (
     <button
+      title="Edit meal preferences and delivery address"
       className="prefs"
       disabled={busy || !token}
       onClick={() => setModal(true)}
@@ -665,28 +742,19 @@ export default function Page() {
     <>
       <header>
         <div className="brand">
-          <span>
-            <Sparkles fill="white" size={22} />
-          </span>
+          <Genie size={44} />
           Twiggy <b>Genie</b>
         </div>
-        <button
-          className="city"
-          disabled={busy || !token}
-          onClick={() => setModal(true)}
-        >
-          <MapPin size={17} />
-          {profile.city}
-          <ChevronDown size={15} />
-        </button>
+        {cityButton}
         <div className="grow" />
         <button
           disabled={busy}
           className="new"
+          aria-label="New chat"
           title="Clear chat and cart"
           onClick={() => reset(profile)}
         >
-          <Plus size={17} /> New chat
+          <Plus size={17} /> <span>New chat</span>
         </button>
         <button
           className="mobile"
@@ -711,21 +779,25 @@ export default function Page() {
         </button>
       </header>
       <main>
-        <section className="chat">
+        <section className="chat" aria-label="Genie chat">
           <div className="chathead">
             <div className="online">
-              <span /> Genie chat
+              <Soup size={18} /> Genie chat
             </div>
+            {cityButton}
             {preferences}
           </div>
           <div className="history" aria-live="polite" ref={scroll}>
             {!messages.length && !order ? (
               <div className="welcome">
-                <Genie size={124} />
+                <Genie size={128} />
                 <h1>
-                  What are you <em>craving?</em>
+                  What sounds <em>good?</em>
                 </h1>
-                <p>Tell me your tastes, budget or delivery time.</p>
+                <p>
+                  Tell me what you’re craving. I’ll check menus in{' '}
+                  {profile.city}.
+                </p>
                 <div className="prompts">
                   {prompts.map(([Icon, title, query, color]) => (
                     <button
@@ -772,14 +844,30 @@ export default function Page() {
                                 {d.estimated_minutes} min
                               </small>
                               <small>
-                                {d.veg_type} · Spice {d.spice_level}/5 ·{' '}
+                                {d.veg_type === 'veg'
+                                  ? 'Veg'
+                                  : d.veg_type === 'egg'
+                                    ? 'Egg'
+                                    : 'Non-veg'}{' '}
+                                · Spice {d.spice_level}/5 ·{' '}
                                 {d.allergens.length
-                                  ? d.allergens.join(', ')
+                                  ? d.allergens
+                                      .map((a) => a.replace('_', ' '))
+                                      .join(', ')
                                   : 'No listed allergens'}
                               </small>
                             </div>
                             <button
                               disabled={busy}
+                              aria-label={
+                                'Add ' +
+                                d.name +
+                                ' from ' +
+                                d.r.name +
+                                ', ' +
+                                money(d.total_paise) +
+                                ' for one delivered'
+                              }
                               onClick={() =>
                                 run(() =>
                                   change(
@@ -791,8 +879,7 @@ export default function Page() {
                                 )
                               }
                             >
-                              <Plus size={15} />
-                              {money(d.total_paise)}
+                              <Plus size={15} /> Add · {money(d.total_paise)}
                             </button>
                           </div>
                         ))}
@@ -808,19 +895,18 @@ export default function Page() {
                   </small>
                 )}
                 {quote && !busy && (
-                  <div className="actions">
-                    <button onClick={() => send('No')}>Go back</button>
-                    <button className="primary" onClick={() => send('Yes')}>
-                      {quote.extra ? 'Confirm again' : 'Yes, place order'} ·{' '}
-                      {money(cart.total_paise)}
-                    </button>
-                  </div>
+                  <QuoteActions
+                    quote={quote}
+                    send={send}
+                    review={() => run(review)}
+                  />
                 )}
                 {order && (
                   <div className="tracking">
-                    <strong>{order.status.replaceAll('_', ' ')}</strong> ·{' '}
-                    {order.remaining_minutes} min ·{' '}
-                    {money(order.receipt.total_paise)}
+                    <strong>{orderLabels[order.status]}</strong>
+                    {order.remaining_minutes > 0 &&
+                      ' · ~' + order.remaining_minutes + ' min'}{' '}
+                    · {money(order.receipt.total_paise)}
                     {['PLACED', 'ACCEPTED'].includes(order.status) && (
                       <button
                         onClick={() =>
@@ -849,12 +935,12 @@ export default function Page() {
                 send(input)
               }}
             >
-              <Sparkles size={20} />
               <input
                 aria-label="Message Genie"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                placeholder="Ask Genie for anything delicious…"
+                maxLength={500}
+                placeholder="Try “masala dosa under ₹250”"
               />
               <button
                 aria-label="Send"
@@ -864,8 +950,8 @@ export default function Page() {
               </button>
             </form>
             <small>
-              <ShieldCheck size={14} /> Demo orders only · You’ll always review
-              the bill first
+              <ShieldCheck size={14} /> Demo only. You’ll review the bill before
+              you confirm.
             </small>
           </div>
         </section>
@@ -876,18 +962,22 @@ export default function Page() {
           <div className="carthead">
             <ShoppingBag size={21} />
             Your cart <span>{count}</span>
-            <button className="mobile" onClick={() => setDrawer(false)}>
+            <button
+              className="mobile"
+              aria-label="Close cart"
+              onClick={() => setDrawer(false)}
+            >
               <X />
             </button>
           </div>
           {!count ? (
             <div className="empty">
-              <div>
-                <ShoppingBag size={46} strokeWidth={1.5} />
-                <Sparkles size={22} fill="#bea0fa" />
-              </div>
+              <Tiffin />
               <h3>Your cart is empty</h3>
-              <p>Ask Genie for suggestions and add a dish to get started.</p>
+              <p>
+                Pick a dish in the chat to see the full price, including tax and
+                delivery.
+              </p>
             </div>
           ) : (
             <div className="lines">
@@ -898,6 +988,11 @@ export default function Page() {
                     <div className="step">
                       <button
                         disabled={busy}
+                        aria-label={
+                          (d.quantity === 1
+                            ? 'Remove '
+                            : 'Decrease quantity of ') + d.name
+                        }
                         onClick={() => edit(d, d.quantity - 1)}
                       >
                         {d.quantity === 1 ? (
@@ -909,6 +1004,7 @@ export default function Page() {
                       {d.quantity}
                       <button
                         disabled={busy}
+                        aria-label={'Increase quantity of ' + d.name}
                         onClick={() => edit(d, d.quantity + 1)}
                       >
                         <Plus size={14} />
@@ -952,13 +1048,14 @@ function Bill({ cart, detail }) {
     <div className="bill">
       {detail && (
         <strong>
-          {cart.destination} · {cart.city}
+          <MapPin size={15} /> {cart.destination} · {cart.city}
         </strong>
       )}
       {detail &&
         cart.items.map((d) => (
-          <div key={d.id}>
+          <div className="row" key={d.id}>
             {d.quantity} × {d.name}
+            <span>{money(d.quantity * d.price * 100)}</span>
           </div>
         ))}
       {cart.items.length > 0 && (

@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from secrets import token_urlsafe
+from threading import BoundedSemaphore
 from time import time
 
 from argon2 import PasswordHasher
@@ -12,6 +13,7 @@ from fastapi import HTTPException
 from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
+
 from .commerce import Profile, normalize
 
 SCHEMA = """
@@ -23,6 +25,10 @@ create table if not exists accounts(
 create table if not exists tokens(
  digest text primary key, owner text references accounts not null,
  expires timestamptz not null);
+create table if not exists auth_windows(
+ identity_digest text primary key, until_at timestamptz not null,
+ attempts integer not null check (attempts>0));
+create index if not exists auth_window_expiry on auth_windows(until_at);
 create table if not exists orders(
  id text primary key, owner text references accounts not null, quote_id text unique not null,
  receipt jsonb not null, created double precision not null, status text not null,
@@ -45,6 +51,7 @@ CENTRES = {
     "Pune": (18.5204, 73.8567),
 }
 hasher = PasswordHasher()
+password_slots = BoundedSemaphore(2)
 dummy = hasher.hash(token_urlsafe())
 pool = None
 
@@ -94,9 +101,27 @@ def issue(db, owner):
     return {"token": token}
 
 
+def reserve_login(email):
+    """Commit the attempt independently of the eventual credential check."""
+    with database().connection() as db:
+        db.execute("delete from auth_windows where until_at <= now()")
+        row = db.execute(
+            """insert into auth_windows values (%s, now()+interval '1 minute', 1)
+               on conflict(identity_digest) do update set attempts=auth_windows.attempts+1
+               where auth_windows.attempts < 8 returning attempts""",
+            (digest(email),),
+        ).fetchone()
+    if not row:
+        raise HTTPException(429, "Please wait a minute before trying again")
+
+
 def create(profile, email=None, password=None):
     owner = token_urlsafe(20)
     clean(profile)
+    password_hash = None
+    if password:
+        with password_slots:
+            password_hash = hasher.hash(password)
     try:
         with database().connection() as db:
             db.execute(
@@ -104,7 +129,7 @@ def create(profile, email=None, password=None):
                 (
                     owner,
                     email,
-                    hasher.hash(password) if password else None,
+                    password_hash,
                     Jsonb(profile.model_dump()),
                 ),
             )
@@ -114,16 +139,22 @@ def create(profile, email=None, password=None):
 
 
 def login(email, password):
+    reserve_login(email)
     with database().connection() as db:
         row = db.execute(
             "select id,password_hash from accounts where email=%s", (email,)
         ).fetchone()
-        try:
+    try:
+        with password_slots:
             hasher.verify(row[1] if row else dummy, password)
-        except VerificationError:
-            raise HTTPException(401, "Invalid email or password")
-        if not row:
-            raise HTTPException(401, "Invalid email or password")
+    except VerificationError:
+        raise HTTPException(401, "Invalid email or password") from None
+    if not row:
+        raise HTTPException(401, "Invalid email or password")
+    with database().connection() as db:
+        db.execute(
+            "delete from auth_windows where identity_digest=%s", (digest(email),)
+        )
         return issue(db, row[0])
 
 
@@ -152,7 +183,8 @@ class Session:
 
 def owner_for(db, token):
     row = db.execute(
-        "select owner from tokens where digest=%s and expires>now()", (digest(token),)
+        "select owner from tokens where digest=%s and expires>clock_timestamp() for share",
+        (digest(token),),
     ).fetchone()
     if not row:
         raise HTTPException(401, "Invalid or expired token")

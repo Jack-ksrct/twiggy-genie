@@ -12,12 +12,24 @@ const options = {
 }
 export async function POST(request) {
   const origin = request.headers.get('origin')
+  const expected =
+    (options.secure ? 'https://' : 'http://') + request.headers.get('host')
   if (
-    !request.headers.get('content-type')?.startsWith('application/json') ||
-    (origin && URL.parse(origin)?.host !== request.headers.get('host'))
+    request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !==
+      'application/json' ||
+    request.headers.get('sec-fetch-site') === 'cross-site' ||
+    (origin && origin !== expected)
   )
     return Response.json({ error: 'Forbidden' }, { status: 403 })
-  const { name, args = {} } = await request.json()
+  const body = await request.json().catch(() => null)
+  if (
+    !body ||
+    typeof body.name !== 'string' ||
+    body.args === null ||
+    (body.args !== undefined && typeof body.args !== 'object')
+  )
+    return Response.json({ error: 'Invalid request' }, { status: 400 })
+  const { name, args = {} } = body
   const token = request.cookies.get(cookie)?.value
   const auth = token ? 'Bearer ' + token : ''
   let client
@@ -26,6 +38,7 @@ export async function POST(request) {
       const path = name === 'guest' ? 'eval/token' : name
       const data = await rest('/api/' + path, 'POST', args, '')
       const me = await rest('/api/me', 'GET', undefined, 'Bearer ' + data.token)
+      if (token) await rest('/api/logout', 'POST', {}, auth)
       const response = NextResponse.json(me)
       response.cookies.set(cookie, data.token, options)
       return response
@@ -75,8 +88,14 @@ export async function POST(request) {
               }
             }
           } catch (error) {
-            const reason = error.message.match(/BUDGET_EXCEEDED|UNAVAILABLE|RESTRICTED|ETA_EXCEEDED|PREVIEW_REQUIRED|Invalid or expired token/i)
-            send({ error: reason?.[0] || 'Request interrupted. Check your cart before retrying.' })
+            const reason = error.message.match(
+              /BUDGET_EXCEEDED|UNAVAILABLE|RESTRICTED|ETA_EXCEEDED|PREVIEW_REQUIRED|Invalid or expired token/i,
+            )
+            send({
+              error:
+                reason?.[0] ||
+                'Request interrupted. Check your cart before retrying.',
+            })
           } finally {
             await client?.close()
             controller.close()
@@ -115,6 +134,24 @@ export async function POST(request) {
     client = await connect(auth, true)
     return Response.json(await invoke(client, name, args))
   } catch (error) {
+    if (error.status === 401) {
+      const signingIn = name === 'login'
+      const response = NextResponse.json(
+        {
+          error: signingIn
+            ? 'Invalid email or password'
+            : 'Invalid or expired token',
+        },
+        { status: 401 },
+      )
+      if (!signingIn) response.cookies.delete(cookie)
+      return response
+    }
+    if (error.status === 429)
+      return Response.json(
+        { error: 'Please wait a minute before trying again.' },
+        { status: 429, headers: { 'Retry-After': '60' } },
+      )
     const message = error.message.replaceAll('"', '')
     const safe = message.match(
       /Invalid email or password|Account already exists|Invalid or expired token|BUDGET_EXCEEDED|PREVIEW_REQUIRED|BILL_CHANGED|UNAVAILABLE|RESTRICTED|TOO_LATE_TO_CANCEL|ETA_EXCEEDED|APPROVAL_REQUIRED/i,
