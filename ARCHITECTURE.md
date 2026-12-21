@@ -1,0 +1,47 @@
+# Architecture
+
+## Request flow
+
+```mermaid
+flowchart LR
+  Browser --> Gateway
+  Gateway --> Next[Next.js chat and profile]
+  Next --> Planner[Local Qwen planner]
+  Next --> Client[TypeScript MCP client]
+  External[External MCP client] --> Gateway
+  Gateway --> MCP[Python SDK /mcp]
+  Client --> MCP
+  Next --> REST[FastAPI account, approval and edit routes]
+  MCP --> Commerce[Shared commerce functions]
+  REST --> Commerce
+  Commerce --> Catalog[Read-only v1 JSON]
+  Commerce --> DB[(PostgreSQL)]
+  Worker[Due order worker] --> DB
+```
+
+The same eight MCP tools serve external clients and the chat. Additional web operations use FastAPI. The gateway only exposes Next.js, POST /api/eval/token and the MCP endpoint. Port 8012 is a loopback-only planner. The catalog is indexed in memory from the supplied immutable files. It retains original IDs and keeps untrusted restaurant descriptions out of the model prompt, tool results and checkout authority.
+
+## Agent decisions
+
+A grammar constrains Qwen to an intent, query string and quantity. The application validates the action, uses query relevance in ranking and only accepts quantity changes expressed by the user. The model cannot approve a bill. Explicit requests can create a draft. Ambiguous turns ask a question, discovery shows choices and an unambiguous edit changes a specific line. Chat responses and tool progress travel as NDJSON. The UI polls an active order every five seconds. Limited Hinglish normalization supports phrases like “Mujhe kuch teekha 300 ke andar dikhao”.
+
+The evaluator initially caught a chicken roll ranked as chicken biryani because a restaurant name contained the dish keyword. Dish terms now have to match the dish itself. When no match exists, the assistant declines or asks which preference may change. It does not substitute a different protein.
+
+## Storage and consent
+
+- Accounts store Argon2id password hashes, profile, active limits, versioned cart and one active quote. PostgreSQL stores token digests. The UI gets a 12-hour HTTP-only SameSite cookie. Each evaluation identity is separate.
+- Each protected operation resolves the owner from the bearer token and locks their account row in a database transaction. Request fields cannot select another user. Cart edits validate a candidate before replacement. A change clears the pending quote and increments the version.
+- Budget comparisons use the full integer-paise total. “Under” is strict. Restrictions combine profile and request exclusions. Jain requires vegetarian plus explicit eligibility. Haversine distance, four minutes per kilometre rounded up and longest prep determine ETA. Opening intervals include the start, exclude closing, and support overnight service.
+- A preview stores a random identifier, exact receipt, cart version, request limits, destination and 180-second expiry. Web approval records the authenticated user and server time. An additional action is required above ₹2,000. External evaluation clients signal consent via place_order, with a separate retry for high-value bills. Independent proof of human consent outside the web app is unavailable from the eight-tool contract.
+- Checkout recomputes the bill. Approval consumption, unique quote-to-order insertion, initial event, cart clear and version change commit together. The same owner can recover a prior receipt by retrying its confirmation ID.
+- A worker locks due rows using SKIP LOCKED and writes ordered transitions and next deadlines together. PLACED advances at 10 seconds, ACCEPTED at 30 seconds, PREPARING at 65% of estimated duration, then OUT_FOR_DELIVERY advances at ETA. Overdue events catch up on restart. Cancellation is conditional and terminal.
+
+## Operating the deployment
+
+Build the Dockerfile on Linux x86-64. Point DATABASE_URL at a dedicated PostgreSQL database with permission to create tables and indexes. Follow the provider's TLS requirements. The process starts the web app, model, FastAPI and gateway. Put HTTPS in front of the gateway and expose only PORT (default 8080). Configure secrets in the host. The image enables Secure cookies. Use a service with sufficient memory for the 1.1 GB weights, inference buffers, Node and Python processes. On Windows the local launcher uses a private cluster and creates distinct app, test and evaluation databases.
+
+For hosted verification set TWIGGY_API to the HTTPS origin and run node frontend/smoke.mjs. Set WEB_ORIGIN for the web smoke test. Both create synthetic data and the MCP test needs at least one open restaurant. Keep accepted test results separate from production telemetry. No live payment or delivery integrations exist.
+
+## Boundaries
+
+The database owns operational state, while menu data remains in the challenge files. User ownership is enforced in application queries. The app uses opaque sessions, no external identity provider, and no email verification or password recovery. Per-process gateway limits are intended for a small simulation. Public use at scale would need shared rate limits, stronger abuse controls and data retention policies. Model output is advisory and chat coverage is finite. The evaluator measures the supplied cases and records misses. It does not certify hidden tests or allergy safety.

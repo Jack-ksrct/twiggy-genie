@@ -1,0 +1,45 @@
+"""Run the API, model and UI as a single local stack or behind the Docker gateway."""
+
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[1]
+os.chdir(root)
+processes = []
+
+
+def run(*args, cwd=root):
+    processes.append(subprocess.Popen(args, cwd=cwd))
+
+
+if not os.getenv("DATABASE_URL"):
+    if os.name != "nt":
+        raise RuntimeError("Configure DATABASE_URL for a dedicated PostgreSQL database")
+    subprocess.run([sys.executable, "runtime/database.py"], check=True)
+
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
+try:
+    run(sys.executable, "-m", "uvicorn", "backend.main:app", "--port", "8000")
+    run("node", "runtime/deps/model.mjs")
+    run(
+        "node",
+        "node_modules/next/dist/bin/next",
+        "start",
+        "--hostname",
+        "127.0.0.1",
+        "--port",
+        "3000",
+        cwd=root / "frontend",
+    )
+    run("node", "runtime/gateway.mjs")
+    while all(proc.poll() is None for proc in processes):
+        time.sleep(1)
+    raise SystemExit("A service stopped. Check the logs.")
+finally:
+    for proc in reversed(processes):
+        if proc.poll() is None:
+            proc.terminate()

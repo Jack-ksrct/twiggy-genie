@@ -1,0 +1,31 @@
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+
+const base = process.env.TWIGGY_API || 'http://127.0.0.1:8000'
+export async function rest(path, method, body, authorization) {
+  const response = await fetch(base + path, {
+    method,
+    headers: { 'Content-Type': 'application/json', authorization },
+    body: JSON.stringify(body),
+    cache: 'no-store',
+  })
+  const data = await response.json()
+  if (!response.ok)
+    throw Error(data.detail?.reasons?.join(', ') || JSON.stringify(data.detail))
+  return data
+}
+
+export async function connect(authorization, web = false) {
+  const client = new Client({ name: 'genie', version: '1.0.0' })
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL('/mcp', base), {
+      requestInit: {
+        headers: {
+          authorization,
+          ...(web ? { 'x-twiggy-client': 'web' } : {}),
+        },
+      },
+    }),
+  )
+  return client
+}

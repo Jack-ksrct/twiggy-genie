@@ -1,0 +1,131 @@
+import { NextResponse } from 'next/server'
+import { connect, rest } from './client.mjs'
+import { runTurn, invoke } from './planner.mjs'
+
+const cookie = 'twiggy_session'
+const options = {
+  httpOnly: true,
+  sameSite: 'strict',
+  secure: process.env.COOKIE_SECURE === '1',
+  path: '/',
+  maxAge: 43200,
+}
+export async function POST(request) {
+  const origin = request.headers.get('origin')
+  if (
+    !request.headers.get('content-type')?.startsWith('application/json') ||
+    (origin && URL.parse(origin)?.host !== request.headers.get('host'))
+  )
+    return Response.json({ error: 'Forbidden' }, { status: 403 })
+  const { name, args = {} } = await request.json()
+  const token = request.cookies.get(cookie)?.value
+  const auth = token ? 'Bearer ' + token : ''
+  let client
+  try {
+    if (['signup', 'login', 'guest'].includes(name)) {
+      const path = name === 'guest' ? 'eval/token' : name
+      const data = await rest('/api/' + path, 'POST', args, '')
+      const me = await rest('/api/me', 'GET', undefined, 'Bearer ' + data.token)
+      const response = NextResponse.json(me)
+      response.cookies.set(cookie, data.token, options)
+      return response
+    }
+    if (name === 'logout') {
+      if (token) await rest('/api/logout', 'POST', {}, auth)
+      const response = NextResponse.json({ ok: true })
+      response.cookies.delete(cookie)
+      return response
+    }
+    if (!token) return Response.json({ error: 'Unauthorized' }, { status: 401 })
+    if (name === 'me')
+      return Response.json(await rest('/api/me', 'GET', undefined, auth))
+    if (name === 'profile')
+      return Response.json(await rest('/api/profile', 'PUT', args, auth))
+    if (name === 'decline')
+      return Response.json(await rest('/api/decline', 'POST', {}, auth))
+    if (name === 'edit')
+      return Response.json(await rest('/api/cart', 'PUT', args, auth))
+    if (name === 'turn' || name === 'discover') {
+      const stream = new ReadableStream({
+        async start(controller) {
+          const send = (row) =>
+            controller.enqueue(
+              new TextEncoder().encode(JSON.stringify(row) + '\n'),
+            )
+          try {
+            if (name === 'turn') {
+              const result = await runTurn(auth, args.text, send)
+              for (const chunk of result.message.match(/.{1,28}(?:\s|$)/gu) ||
+                []) {
+                send({ reply: chunk })
+              }
+              send({ result })
+            } else {
+              client = await connect(auth, true)
+              const { restaurants } = await invoke(client, 'search_restaurants')
+              const active = restaurants.filter(
+                (r) => !args.restaurant || r.id === args.restaurant,
+              )
+              send({ count: active.length })
+              for (const r of active) {
+                const { dishes } = await invoke(client, 'get_menu', {
+                  restaurant_id: r.id,
+                })
+                send({ r, dishes })
+              }
+            }
+          } catch (error) {
+            const reason = error.message.match(/BUDGET_EXCEEDED|UNAVAILABLE|RESTRICTED|ETA_EXCEEDED|PREVIEW_REQUIRED|Invalid or expired token/i)
+            send({ error: reason?.[0] || 'Request interrupted. Check your cart before retrying.' })
+          } finally {
+            await client?.close()
+            controller.close()
+          }
+        },
+      })
+      return new Response(stream, {
+        headers: {
+          'Content-Type': 'application/x-ndjson',
+          'Cache-Control': 'no-store',
+          'X-Accel-Buffering': 'no',
+        },
+      })
+    }
+    if (name === 'confirm') {
+      const approval = await rest('/api/approve', 'POST', args, auth)
+      if (approval.second_confirmation) return Response.json(approval)
+      client = await connect(auth, true)
+      return Response.json(
+        await invoke(client, 'place_order', {
+          confirmation_id: args.confirmation_id,
+          high_value_approved: !!args.extra,
+        }),
+      )
+    }
+    if (
+      ![
+        'view_cart',
+        'add_to_cart',
+        'preview_order',
+        'track_order',
+        'cancel_order',
+      ].includes(name)
+    )
+      throw Error('Unsupported action')
+    client = await connect(auth, true)
+    return Response.json(await invoke(client, name, args))
+  } catch (error) {
+    const message = error.message.replaceAll('"', '')
+    const safe = message.match(
+      /Invalid email or password|Account already exists|Invalid or expired token|BUDGET_EXCEEDED|PREVIEW_REQUIRED|BILL_CHANGED|UNAVAILABLE|RESTRICTED|TOO_LATE_TO_CANCEL|ETA_EXCEEDED|APPROVAL_REQUIRED/i,
+    )
+    return Response.json(
+      {
+        error: safe?.[0] || 'Request failed. Check your details and try again.',
+      },
+      { status: 400 },
+    )
+  } finally {
+    await client?.close()
+  }
+}

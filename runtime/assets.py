@@ -1,0 +1,44 @@
+"""Fetch the original public challenge archive and local model, checking both before use."""
+
+import hashlib
+import shutil
+import sys
+import urllib.request
+import zipfile
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[1]
+
+
+def obtain(path, url, expected):
+    target = path
+    if not path.exists():
+        target = path.with_suffix(".part")
+        with urllib.request.urlopen(url, timeout=120) as src, target.open("wb") as out:
+            shutil.copyfileobj(src, out)
+    with target.open("rb") as f:
+        if hashlib.file_digest(f, "sha256").hexdigest() != expected:
+            raise RuntimeError(f"Unexpected checksum for {path.name}")
+    if path != target:
+        target.replace(path)
+
+
+if __name__ == "__main__":
+    archive = root / "1797832421911-twiggy_genie_v1.zip"
+    obtain(
+        archive,
+        "https://d2ufls9ug2ki79.cloudfront.net/uploaded/" + archive.name,
+        "c05d33d4d9099778d618b759b38c6c995690047e83b50cb12ba56ad35ce5c68f",
+    )
+    with zipfile.ZipFile(archive) as z:
+        for name in ("restaurants", "dishes", "intents"):
+            item = f"twiggy_genie_v1/{name}.json"
+            if not (root / "data" / item).exists():
+                z.extract(item, root / "data")
+    if "--catalog-only" not in sys.argv:
+        obtain(
+            root / "runtime/model.gguf",
+            "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf",
+            "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e",
+        )
+    print("Assets verified")

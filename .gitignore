@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.zip
+*.sqlite*
+node_modules/
+.next/
+.env*
+runtime/private/
+runtime/*.gguf
+*.log
+*.local
+data/
+runtime/package.json
+*.part
+*.pyc

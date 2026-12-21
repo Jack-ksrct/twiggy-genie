@@ -1,0 +1,14 @@
+**
+!requirements.txt
+!backend/
+!backend/*.py
+!frontend/
+!frontend/package*.json
+!frontend/app/
+!frontend/app/**
+!runtime/
+!runtime/assets.py
+!runtime/launch.py
+!runtime/gateway.mjs
+!runtime/deps/
+!runtime/deps/model.mjs

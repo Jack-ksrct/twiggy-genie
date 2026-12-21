@@ -1,0 +1,245 @@
+import hashlib
+import os
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from secrets import token_urlsafe
+from time import time
+
+from argon2 import PasswordHasher
+from argon2.exceptions import VerificationError
+from fastapi import HTTPException
+from psycopg.errors import UniqueViolation
+from psycopg.types.json import Jsonb
+from psycopg_pool import ConnectionPool
+from .commerce import Profile, normalize
+
+SCHEMA = """
+create table if not exists accounts(
+ id text primary key, email text unique, password_hash text,
+ profile jsonb not null, constraints_json jsonb not null default '{}',
+ cart jsonb not null default '{}', version bigint not null default 0,
+ active_quote jsonb, check((email is null)=(password_hash is null)));
+create table if not exists tokens(
+ digest text primary key, owner text references accounts not null,
+ expires timestamptz not null);
+create table if not exists orders(
+ id text primary key, owner text references accounts not null, quote_id text unique not null,
+ receipt jsonb not null, created double precision not null, status text not null,
+ next_due double precision);
+create index if not exists due_idx on orders(next_due);
+create index if not exists owner_idx on orders(owner, created desc);
+create table if not exists approvals(
+ quote_id text primary key, owner text not null references accounts, source text not null,
+ approved_at timestamptz default now(), extra_at timestamptz, consumed boolean default false);
+create table if not exists order_events(
+ order_id text references orders, seq int, previous text, status text not null,
+ occurred timestamptz default now(), primary key(order_id,seq));
+"""
+CENTRES = {
+    "Bengaluru": (12.9716, 77.5946),
+    "Mumbai": (19.076, 72.8777),
+    "Delhi": (28.6139, 77.209),
+    "Hyderabad": (17.385, 78.4867),
+    "Chennai": (13.0827, 80.2707),
+    "Pune": (18.5204, 73.8567),
+}
+hasher = PasswordHasher()
+dummy = hasher.hash(token_urlsafe())
+pool = None
+
+
+def database():
+    global pool
+    if pool is None:
+        url = os.getenv("DATABASE_URL")
+        if not url:
+            pwd = (
+                (Path(__file__).resolve().parents[1] / "runtime/private/app")
+                .read_text()
+                .strip()
+            )
+            name = os.getenv("TWIGGY_DB", "twiggy")
+            if name not in ("twiggy", "twiggy_test", "twiggy_eval"):
+                raise RuntimeError("Invalid local database")
+            url = f"postgresql://twiggy:{pwd}@127.0.0.1:55432/{name}"
+        pool = ConnectionPool(url, min_size=1, max_size=12, timeout=6, open=True)
+        with pool.connection() as db:
+            db.execute(SCHEMA)
+    return pool
+
+
+def clean(profile):
+    if (profile.lat is None) != (profile.lng is None):
+        raise HTTPException(422, "Supply both lat and lng")
+    if profile.lat is None:
+        profile.lat, profile.lng = CENTRES[profile.city]
+    try:
+        profile.allergens = sorted({normalize(a) for a in profile.allergens})
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return profile
+
+
+def digest(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def issue(db, owner):
+    token = token_urlsafe(32)
+    db.execute(
+        "insert into tokens values(%s,%s,now()+interval '12 hours')",
+        (digest(token), owner),
+    )
+    return {"token": token}
+
+
+def create(profile, email=None, password=None):
+    owner = token_urlsafe(20)
+    clean(profile)
+    try:
+        with database().connection() as db:
+            db.execute(
+                "insert into accounts(id,email,password_hash,profile) values(%s,%s,%s,%s)",
+                (
+                    owner,
+                    email,
+                    hasher.hash(password) if password else None,
+                    Jsonb(profile.model_dump()),
+                ),
+            )
+            return issue(db, owner)
+    except UniqueViolation:
+        raise HTTPException(409, "Account already exists")
+
+
+def login(email, password):
+    with database().connection() as db:
+        row = db.execute(
+            "select id,password_hash from accounts where email=%s", (email,)
+        ).fetchone()
+        try:
+            hasher.verify(row[1] if row else dummy, password)
+        except VerificationError:
+            raise HTTPException(401, "Invalid email or password")
+        if not row:
+            raise HTTPException(401, "Invalid email or password")
+        return issue(db, row[0])
+
+
+@dataclass
+class Session:
+    db: object
+    owner: str
+    email: str | None
+    base: Profile
+    limits: dict
+    cart: dict
+    version: int
+    quote: dict | None
+
+    @property
+    def profile(self):
+        p = self.base.model_copy(deep=True)
+        p.allergens = sorted(set(p.allergens + self.limits.get("avoid", [])))
+        diets = ["nonveg", "eggetarian", "veg", "jain"]
+        p.diet = max([p.diet, self.limits.get("diet", "nonveg")], key=diets.index)
+        eta = self.limits.get("eta")
+        if eta:
+            p.max_eta = min(p.max_eta or eta, eta)
+        return p
+
+
+def owner_for(db, token):
+    row = db.execute(
+        "select owner from tokens where digest=%s and expires>now()", (digest(token),)
+    ).fetchone()
+    if not row:
+        raise HTTPException(401, "Invalid or expired token")
+    return row[0]
+
+
+@contextmanager
+def transaction(token):
+    with database().connection() as db:
+        owner = owner_for(db, token)
+        email, profile, limits, cart, version, quote = db.execute(
+            "select email,profile,constraints_json,cart,version,active_quote from accounts where id=%s for update",
+            (owner,),
+        ).fetchone()
+        s = Session(db, owner, email, Profile(**profile), limits, cart, version, quote)
+        yield s
+        db.execute(
+            """update accounts set profile=%s,constraints_json=%s,cart=%s,version=%s,
+                      active_quote=%s where id=%s""",
+            (
+                Jsonb(s.base.model_dump()),
+                Jsonb(s.limits),
+                Jsonb(s.cart),
+                s.version,
+                Jsonb(s.quote) if s.quote else None,
+                owner,
+            ),
+        )
+
+
+STATES = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"]
+
+
+def event(db, key, old, new):
+    db.execute(
+        """insert into order_events(order_id,seq,previous,status)
+                  select %s,coalesce(max(seq),0)+1,%s,%s from order_events where order_id=%s""",
+        (key, old, new, key),
+    )
+
+
+def advance(db, key, owner=None, cancel=False):
+    row = db.execute(
+        """select owner,receipt,created,status,quote_id from orders
+                     where id=%s and (%s::text is null or owner=%s) for update""",
+        (key, owner, owner),
+    ).fetchone()
+    if not row:
+        raise HTTPException(404, "ORDER_NOT_FOUND")
+    _, receipt, created, state, qid = row
+    duration = max(90, (receipt["estimated_minutes"] or 30) * 60)
+    due = [created + x for x in (10, 30, duration * 0.65, duration)]
+    instant = time()
+    original = state
+    while state in STATES[:-1] and due[STATES.index(state)] <= instant:
+        new = STATES[STATES.index(state) + 1]
+        event(db, key, state, new)
+        state = new
+    if cancel:
+        if state not in STATES[:2]:
+            raise HTTPException(409, "TOO_LATE_TO_CANCEL")
+        event(db, key, state, "CANCELLED")
+        state = "CANCELLED"
+    if original != state:
+        db.execute(
+            "update orders set status=%s,next_due=%s where id=%s",
+            (state, due[STATES.index(state)] if state in STATES[:-1] else None, key),
+        )
+    from math import ceil
+
+    return dict(
+        order_id=key,
+        confirmation_id=qid,
+        receipt=receipt,
+        created=created,
+        status=state,
+        cancelled=state == "CANCELLED",
+        remaining_minutes=0
+        if state == "CANCELLED"
+        else max(0, ceil((created + duration - instant) / 60)),
+    )
+
+
+def tick():
+    with database().connection() as db:
+        for (key,) in db.execute(
+            "select id from orders where next_due<=%s order by next_due limit 50 for update skip locked",
+            (time(),),
+        ).fetchall():
+            advance(db, key)

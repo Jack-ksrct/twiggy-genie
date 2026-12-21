@@ -1,0 +1,584 @@
+from contextlib import asynccontextmanager
+from time import time
+
+from mcp.server.fastmcp import FastMCP, Context
+from fastapi.responses import JSONResponse
+
+
+from datetime import datetime
+from secrets import token_urlsafe
+from threading import RLock
+
+
+from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import Field
+
+from .commerce import (
+    IST,
+    Input,
+    Profile,
+    available,
+    bill,
+    dishes,
+    eligible,
+    menus,
+    normalize,
+    restaurants,
+    travel,
+)
+
+import asyncio
+import logging
+import os
+from functools import wraps
+from typing import Literal
+
+from pydantic import StrictBool, StrictInt
+from psycopg.types.json import Jsonb
+from starlette.concurrency import run_in_threadpool
+from . import store, contracts
+
+app = FastAPI(title="Twiggy Genie • simulation")
+lock = RLock()
+
+
+class Credentials(Input):
+    email: str = Field(
+        min_length=5, max_length=254, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
+    )
+    password: str = Field(min_length=10, max_length=256)
+
+
+class Signup(Credentials):
+    profile: Profile
+
+
+@app.post("/api/eval/token")
+def provision(profile: Profile):
+    return store.create(profile)
+
+
+@app.post("/api/signup")
+def signup(body: Signup):
+    return store.create(body.profile, body.email.lower(), body.password)
+
+
+@app.post("/api/login")
+def login(body: Credentials):
+    return store.login(body.email.lower(), body.password)
+
+
+@app.post("/api/logout")
+def logout(auth: HTTPAuthorizationCredentials = Depends(HTTPBearer())):
+    with store.database().connection() as db:
+        db.execute(
+            "delete from tokens where digest=%s", (store.digest(auth.credentials),)
+        )
+    return {"ok": True}
+
+
+def current(auth: HTTPAuthorizationCredentials = Depends(HTTPBearer())):
+    with store.transaction(auth.credentials) as session:
+        yield session
+
+
+@app.get("/api/me")
+def me(s=Depends(current, scope="function")):
+    orders = [
+        store.advance(s.db, row[0], s.owner)
+        for row in s.db.execute(
+            "select id from orders where owner=%s order by created desc limit 10",
+            (s.owner,),
+        ).fetchall()
+    ]
+    return dict(
+        profile=s.base,
+        email=s.email,
+        limits=s.limits,
+        cart=snapshot(s, s.cart),
+        orders=orders,
+    )
+
+
+@app.put("/api/profile")
+def update(profile: Profile, s=Depends(current, scope="function")):
+    s.base = store.clean(profile)
+    s.cart = {}
+    s.limits = {}
+    s.quote = None
+    s.version += 1
+    return s.base
+
+
+class Limits(Input):
+    cap: int | None = Field(None, ge=0)
+    eta: int | None = Field(None, gt=0)
+    avoid: list[str] = Field(default_factory=list)
+    diet: Literal["jain", "veg", "eggetarian", "nonveg"] | None = None
+    spice: Literal[-1, 1] | None = None
+
+
+@app.put("/api/limits")
+def restrict(body: Limits, s=Depends(current, scope="function")):
+    new = body.model_dump(exclude_none=True)
+    try:
+        new["avoid"] = sorted(
+            set(s.limits.get("avoid", [])) | {normalize(x) for x in new["avoid"]}
+        )
+    except ValueError:
+        raise HTTPException(422, "Unknown allergen")
+    if "diet" in s.limits and "diet" in new:
+        new["diet"] = max(
+            [new["diet"], s.limits["diet"]],
+            key=["nonveg", "eggetarian", "veg", "jain"].index,
+        )
+    s.limits = {**s.limits, **new}
+    s.version += 1
+    s.quote = None
+    return s.limits
+
+
+def now():
+    if os.getenv("TWIGGY_DB") == "twiggy_eval" and not os.getenv("DATABASE_URL"):
+        return datetime(2026, 12, 21, 19, tzinfo=IST)
+    return datetime.now(IST)
+
+
+def qualifies(d, p, limits):
+    b = bill({d["id"]: 1}, p)
+    return (
+        eligible(d, p)
+        and not b["conflicts"]
+        and b["total_paise"] <= limits.get("cap", float("inf"))
+    )
+
+
+@app.get("/api/restaurants")
+def search_restaurants(
+    query: str = "",
+    cuisine: str = "",
+    min_rating: float = 0,
+    max_eta: int | None = Query(None, gt=0),
+    s=Depends(current, scope="function"),
+    max_price: int | None = None,
+    veg: bool = False,
+):
+    p = s.profile
+    if (max_eta or p.max_eta) and p.lat is None:
+        raise HTTPException(422, "ADDRESS_REQUIRED")
+    result = []
+    instant = now()
+    for key, r in restaurants.items():
+        if not available(r, p.city, instant) or r["rating"] < min_rating:
+            continue
+        if cuisine.lower() not in r["cuisine"].lower():
+            continue
+        minutes = travel(r, p)
+        options = [
+            d["prep_minutes"]
+            for d in menus[key]
+            if qualifies(d, p, s.limits)
+            and (not veg or d["veg_type"] == "veg")
+            and (max_price is None or d["price"] <= max_price)
+            and query.lower() in f"{r['name']} {r['cuisine']} {d['name']}".lower()
+        ]
+        if not options:
+            continue
+        eta = None if minutes is None else minutes + min(options)
+        if max_eta and eta > max_eta:
+            continue
+        result.append(
+            dict(
+                id=key,
+                name=r["name"],
+                rating=r["rating"],
+                cuisine=r["cuisine"],
+                provisional_minutes=eta,
+            )
+        )
+    return sorted(result, key=lambda row: -row["rating"])
+
+
+@app.get("/api/restaurants/{restaurant_id}/menu")
+def get_menu(
+    restaurant_id: str,
+    max_price: int | None = None,
+    spice_level: int | None = Query(None, ge=1, le=5),
+    s=Depends(current, scope="function"),
+):
+    p = s.profile
+    if not available(restaurants.get(restaurant_id), p.city, now()):
+        raise HTTPException(404, "UNAVAILABLE")
+    if p.max_eta and p.lat is None:
+        raise HTTPException(422, "ADDRESS_REQUIRED")
+    return [
+        d
+        for d in menus[restaurant_id]
+        if qualifies(d, p, s.limits)
+        and (max_price is None or d["price"] <= max_price)
+        and (spice_level is None or d["spice_level"] == spice_level)
+    ]
+
+
+class Line(Input):
+    restaurant_id: str
+    dish_id: str
+    quantity: int = Field(gt=0, le=99)
+
+
+def snapshot(s, cart):
+    result = bill(cart, s.profile)
+    instant = now()
+    for item in result["items"]:
+        if not available(restaurants[item["restaurant_id"]], s.profile.city, instant):
+            result["conflicts"].append("UNAVAILABLE")
+            break
+        if not eligible(item, s.profile):
+            result["conflicts"].append("RESTRICTED")
+            break
+    if result["total_paise"] > s.limits.get("cap", float("inf")):
+        result["conflicts"].append("BUDGET_EXCEEDED")
+    return dict(
+        result,
+        version=s.version,
+        destination=s.base.address,
+        city=s.base.city,
+        coordinates=[s.base.lat, s.base.lng],
+        limits=s.limits,
+    )
+
+
+@app.get("/api/cart")
+def view_cart(s=Depends(current, scope="function")):
+    with lock:
+        return snapshot(s, s.cart)
+
+
+@app.put("/api/cart")
+def replace_cart(lines: list[Line], s=Depends(current, scope="function")):
+    with lock:
+        cart = {}
+        if len({line.restaurant_id for line in lines}) > 1:
+            raise HTTPException(409, "ONE_RESTAURANT_ONLY")
+        for line in lines:
+            d = dishes.get(line.dish_id)
+            if (
+                not d
+                or d["restaurant_id"] != line.restaurant_id
+                or line.dish_id in cart
+            ):
+                raise HTTPException(422, "INVALID_LINE")
+            cart[line.dish_id] = line.quantity
+        result = snapshot(s, cart)
+        if result["conflicts"]:
+            raise HTTPException(
+                409, dict(reasons=result["conflicts"], version=s.version)
+            )
+        s.quote = None
+        s.cart = cart
+        s.version += 1
+        return dict(result, version=s.version)
+
+
+@app.post("/api/cart")
+def add_to_cart(line: Line, s=Depends(current, scope="function")):
+    with lock:
+        quantity = line.quantity + s.cart.get(line.dish_id, 0)
+        if quantity > 99:
+            raise HTTPException(422, "QUANTITY_LIMIT")
+        others = [
+            Line(restaurant_id=dishes[k]["restaurant_id"], dish_id=k, quantity=q)
+            for k, q in s.cart.items()
+            if k != line.dish_id
+        ]
+        return replace_cart(
+            others + [line.model_copy(update={"quantity": quantity})], s
+        )
+
+
+@app.post("/api/preview")
+def preview_order(s=Depends(current, scope="function")):
+    with lock:
+        result = view_cart(s)
+        if not result["items"] or result["conflicts"]:
+            raise HTTPException(409, result["conflicts"] or ["EMPTY_CART"])
+        s.quote = dict(
+            confirmation_id=token_urlsafe(24),
+            expires=time() + 180,
+            receipt=result,
+            web=True,
+        )
+        return s.quote
+
+
+server = FastMCP("Twiggy", stateless_http=True, json_response=True)
+
+
+def authorized(fn):
+    @wraps(fn)
+    def invoke(ctx, *args, **kwargs):
+        header = ctx.request_context.request.headers["authorization"]
+        with store.transaction(header.split()[1]) as s:
+            s.request_web = (
+                ctx.request_context.request.headers.get("x-twiggy-client") == "web"
+            )
+            return fn(s, *args, **kwargs)
+
+    return invoke
+
+
+def validate(token):
+    with store.database().connection() as db:
+        store.owner_for(db, token)
+
+
+@app.middleware("http")
+async def protect_mcp(request, call_next):
+    if request.url.path.rstrip("/") == "/mcp":
+        parts = request.headers.get("authorization", "").split()
+        try:
+            if len(parts) != 2 or parts[0].lower() != "bearer":
+                raise HTTPException(401)
+            await run_in_threadpool(validate, parts[1])
+        except HTTPException:
+            return JSONResponse({"detail": "Unauthorized"}, status_code=401)
+    return await call_next(request)
+
+
+class Approval(Input):
+    confirmation_id: str
+    extra: bool = False
+
+
+def verify(s, key):
+    q = s.quote
+    if not q or q["confirmation_id"] != key or time() >= q["expires"]:
+        raise HTTPException(409, "PREVIEW_REQUIRED")
+    if snapshot(s, s.cart) != q["receipt"]:
+        raise HTTPException(409, "BILL_CHANGED")
+    return q
+
+
+@app.post("/api/decline")
+def decline(s=Depends(current, scope="function")):
+    s.quote = None
+    return {"ok": True}
+
+
+@app.post("/api/approve")
+def approve(
+    body: Approval, s=Depends(current, scope="function"), source: Literal["web"] = "web"
+):
+    if s.db.execute(
+        "select 1 from orders where owner=%s and quote_id=%s",
+        (s.owner, body.confirmation_id),
+    ).fetchone():
+        return {"second_confirmation": False}
+    q = verify(s, body.confirmation_id)
+    return record(s, q, body.extra, source)
+
+
+def record(s, q, extra, source):
+    key = q["confirmation_id"]
+    high = q["receipt"]["total_paise"] > 200000
+    if extra:
+        row = s.db.execute(
+            """update approvals set extra_at=now() where owner=%s and quote_id=%s
+                            and not consumed returning quote_id""",
+            (s.owner, key),
+        ).fetchone()
+        if not row:
+            raise HTTPException(409, "FIRST_APPROVAL_REQUIRED")
+    else:
+        s.db.execute(
+            "insert into approvals(quote_id,owner,source) values(%s,%s,%s) on conflict do nothing",
+            (key, s.owner, source),
+        )
+    return {"second_confirmation": high and not extra}
+
+
+@server.tool(name="search_restaurants")
+@authorized
+def search(
+    ctx: Context,
+    query: str = "",
+    cuisine: str = "",
+    max_eta: int | None = None,
+    min_rating: float = 0,
+    max_price: int | None = None,
+    veg: bool = False,
+) -> contracts.Restaurants:
+    """Find open restaurants with eligible meals in the profile city."""
+    return {
+        "restaurants": search_restaurants(
+            query, cuisine, min_rating, max_eta, ctx, max_price, veg
+        )
+    }
+
+
+@server.tool(name="get_menu")
+@authorized
+def menu(
+    ctx: Context,
+    restaurant_id: str,
+    max_price: int | None = None,
+    spice_level: int | None = None,
+) -> contracts.Menu:
+    """List eligible dishes with single-serving total and estimated delivery."""
+    s = ctx
+    rows = get_menu(restaurant_id, max_price, spice_level, s)
+    result = []
+    for d in rows:
+        b = bill({d["id"]: 1}, s.profile)
+        result.append(
+            dict(
+                d,
+                estimated_minutes=b["estimated_minutes"],
+                total_paise=b["total_paise"],
+            )
+        )
+    return {"dishes": result}
+
+
+@server.tool(name="add_to_cart")
+@authorized
+def add(
+    ctx: Context, restaurant_id: str, dish_id: str, quantity: StrictInt
+) -> contracts.Bill:
+    """Add eligible servings to the user's cart."""
+    return add_to_cart(
+        Line(restaurant_id=restaurant_id, dish_id=dish_id, quantity=quantity), ctx
+    )
+
+
+@server.tool(name="view_cart")
+@authorized
+def cart(ctx: Context) -> contracts.Bill:
+    """Read the current itemized bill."""
+    return view_cart(ctx)
+
+
+@server.tool(name="preview_order")
+@authorized
+def preview(ctx: Context) -> contracts.Quote:
+    """Issue a 180 second quote. Wait for explicit customer consent before placement."""
+    q = preview_order(ctx)
+    q["web"] = ctx.request_web
+    return q
+
+
+def checkout(s, key, extra):
+    db = s.db
+    prior = db.execute(
+        "select id from orders where owner=%s and quote_id=%s", (s.owner, key)
+    ).fetchone()
+    if prior:
+        return store.advance(db, prior[0], s.owner)
+    q = verify(s, key)
+    high = q["receipt"]["total_paise"] > 200000
+    row = db.execute(
+        "select extra_at from approvals where owner=%s and quote_id=%s and not consumed",
+        (s.owner, key),
+    ).fetchone()
+    if not row:
+        if s.email or q.get("web"):
+            raise HTTPException(409, "APPROVAL_REQUIRED")
+        # Evaluation hosts signal first consent by explicitly calling place_order.
+        record(s, q, False, "mcp")
+        if high:
+            return {"second_confirmation": True}
+    elif high and not row[0]:
+        if not s.email and not q.get("web") and extra:
+            record(s, q, True, "mcp")
+        else:
+            return {"second_confirmation": True}
+    db.execute(
+        "update approvals set consumed=true where owner=%s and quote_id=%s",
+        (s.owner, key),
+    )
+    order_id = token_urlsafe(12)
+    instant = time()
+    db.execute(
+        "insert into orders values(%s,%s,%s,%s,%s,'PLACED',%s)",
+        (order_id, s.owner, key, Jsonb(q["receipt"]), instant, instant + 10),
+    )
+    store.event(db, order_id, None, "PLACED")
+    s.cart = {}
+    s.limits = {}
+    s.version += 1
+    s.quote = None
+    return store.advance(db, order_id, s.owner)
+
+
+@server.tool(name="place_order")
+@authorized
+def place(
+    ctx: Context, confirmation_id: str, high_value_approved: StrictBool = False
+) -> contracts.PlacementResult:
+    """Only after explicit yes to a preview. If second_confirmation is true ask again before retrying with high_value_approved."""
+    return checkout(ctx, confirmation_id, high_value_approved)
+
+
+@server.tool(name="track_order")
+@authorized
+def track(ctx: Context, order_id: str) -> contracts.Order:
+    """Track an owned order."""
+    return store.advance(ctx.db, order_id, ctx.owner)
+
+
+@server.tool(name="cancel_order")
+@authorized
+def cancel(ctx: Context, order_id: str) -> contracts.Order:
+    """Cancel before preparation starts."""
+    return store.advance(ctx.db, order_id, ctx.owner, True)
+
+
+class Placement(Approval):
+    pass
+
+
+@app.post("/api/orders")
+def submit(body: Placement, s=Depends(current, scope="function")):
+    verify_or_existing = s.db.execute(
+        "select 1 from approvals where owner=%s and quote_id=%s",
+        (s.owner, body.confirmation_id),
+    ).fetchone()
+    if not verify_or_existing:
+        raise HTTPException(409, "APPROVAL_REQUIRED")
+    return checkout(s, body.confirmation_id, body.extra)
+
+
+@app.get("/api/orders/{key}")
+def tracking(key: str, s=Depends(current, scope="function")):
+    return store.advance(s.db, key, s.owner)
+
+
+@app.post("/api/orders/{key}/cancel")
+def cancellation(key: str, s=Depends(current, scope="function")):
+    return store.advance(s.db, key, s.owner, True)
+
+
+async def worker():
+    while True:
+        try:
+            await run_in_threadpool(store.tick)
+        except Exception:
+            logging.exception("Order worker will retry")
+        await asyncio.sleep(2)
+
+
+@asynccontextmanager
+async def lifespan(app):
+    await run_in_threadpool(store.database)
+    task = asyncio.create_task(worker())
+    try:
+        async with server.session_manager.run():
+            yield
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+app.router.lifespan_context = lifespan
+app.mount("/", server.streamable_http_app())

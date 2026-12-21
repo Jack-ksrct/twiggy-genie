@@ -1,0 +1,78 @@
+"""MCP structured output contracts. All bill amounts are in paise."""
+
+from typing_extensions import TypedDict, NotRequired
+
+
+class Restaurant(TypedDict):
+    id: str
+    name: str
+    rating: float
+    cuisine: str
+    provisional_minutes: int | None
+
+
+class Restaurants(TypedDict):
+    restaurants: list[Restaurant]
+
+
+class Dish(TypedDict):
+    id: str
+    restaurant_id: str
+    name: str
+    price: int
+    rating: float
+    prep_minutes: int
+    veg_type: str
+    jain_friendly: bool
+    allergens: list[str]
+    spice_level: int
+    quantity: NotRequired[int]
+    estimated_minutes: NotRequired[int]
+    total_paise: NotRequired[int]
+
+
+class Menu(TypedDict):
+    dishes: list[Dish]
+
+
+class Bill(TypedDict):
+    items: list[Dish]
+    version: int
+    subtotal_paise: int
+    tax_paise: int
+    delivery_paise: int
+    total_paise: int
+    estimated_minutes: int | None
+    conflicts: list[str]
+    city: str
+    coordinates: list[float]
+    destination: str
+    limits: dict
+
+
+class Quote(TypedDict):
+    confirmation_id: str
+    expires: float
+    receipt: Bill
+    web: NotRequired[bool]
+
+
+class PlacementResult(TypedDict, total=False):
+    second_confirmation: bool | None
+    order_id: str | None
+    confirmation_id: str | None
+    receipt: Bill | None
+    created: float | None
+    status: str | None
+    cancelled: bool | None
+    remaining_minutes: int | None
+
+
+class Order(TypedDict):
+    order_id: str
+    confirmation_id: str
+    receipt: Bill
+    created: float
+    status: str
+    cancelled: bool
+    remaining_minutes: int
