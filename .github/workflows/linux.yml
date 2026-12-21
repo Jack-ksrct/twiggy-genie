@@ -1,0 +1,60 @@
+name: Linux container
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, verify-linux]
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - .github/workflows/linux.yml
+      - backend/**
+      - frontend/**
+      - runtime/**
+      - requirements.txt
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the production image
+        run: docker build --platform linux/amd64 --tag twiggy:ci .
+      - name: Start private ephemeral Postgres
+        run: |
+          docker network create twiggy-ci
+          password=$(openssl rand -hex 24)
+          echo "::add-mask::$password"
+          echo "DATABASE_URL=postgresql://twiggy:$password@pg:5432/twiggy" >> "$GITHUB_ENV"
+          docker run -d --network twiggy-ci --name pg -e POSTGRES_USER=twiggy -e POSTGRES_PASSWORD="$password" postgres:17-bookworm
+          for attempt in {1..30}; do
+            if docker exec pg pg_isready -h 127.0.0.1 -U twiggy; then exit 0; fi
+            sleep 2
+          done
+          exit 1
+      - name: Run the image and verify its non-root runtime
+        run: |
+          docker run -d --name twiggy --network twiggy-ci -p 127.0.0.1:8080:8080 \
+            -e DATABASE_URL -e COOKIE_SECURE=0 --memory=2g --memory-swap=2g --cpus=1 twiggy:ci
+          test "$(docker exec twiggy id -u)" != 0
+          for attempt in {1..90}; do
+            if docker logs twiggy 2>&1 | grep -q 'Qwen ready' && curl -fsS http://127.0.0.1:8080/ -o /dev/null; then exit 0; fi
+            sleep 2
+          done
+          exit 1
+      - name: Exercise the gateway, Qwen, sessions and MCP
+        run: |
+          docker cp frontend/security.test.mjs twiggy:/srv/twiggy/frontend/
+          docker cp frontend/web-smoke.mjs twiggy:/srv/twiggy/frontend/
+          docker cp frontend/smoke.mjs twiggy:/srv/twiggy/frontend/
+          docker exec twiggy node --test frontend/security.test.mjs
+          docker exec twiggy node frontend/web-smoke.mjs
+          docker exec -e TWIGGY_API=http://127.0.0.1:8080 twiggy node frontend/smoke.mjs
+          docker stats --no-stream twiggy
+      - name: Diagnostics
+        if: failure()
+        run: docker logs --tail 60 twiggy || true
