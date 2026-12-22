@@ -10,6 +10,7 @@
 !frontend/app/**
 !runtime/
 !runtime/assets.py
+!runtime/installer.txt
 !runtime/launch.py
 !runtime/gateway.mjs
 !runtime/deps/

@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - name: Build the production image
@@ -31,7 +31,7 @@ jobs:
           password=$(openssl rand -hex 24)
           echo "::add-mask::$password"
           echo "DATABASE_URL=postgresql://twiggy:$password@pg:5432/twiggy" >> "$GITHUB_ENV"
-          docker run -d --network twiggy-ci --name pg -e POSTGRES_USER=twiggy -e POSTGRES_PASSWORD="$password" postgres:17-bookworm
+          docker run -d --network twiggy-ci --name pg -e POSTGRES_USER=twiggy -e POSTGRES_PASSWORD="$password" postgres:17-bookworm@sha256:b05ed042e6779f57c6a9b67eb475035c254a7ac8b6dfb1280491aa5bd83da3b8
           for attempt in {1..30}; do
             if docker exec pg pg_isready -h 127.0.0.1 -U twiggy; then exit 0; fi
             sleep 2
@@ -42,6 +42,8 @@ jobs:
           docker run -d --name twiggy --network twiggy-ci -p 127.0.0.1:8080:8080 \
             -e DATABASE_URL -e PUBLIC_ORIGIN=https://127.0.0.1:8080 --memory=2g --memory-swap=2g --cpus=1 twiggy:ci
           test "$(docker exec twiggy id -u)" != 0
+          docker exec twiggy python -m pip --version
+          docker exec twiggy python -m pip check
           for attempt in {1..90}; do
             if docker logs twiggy 2>&1 | grep -q 'Qwen ready' && curl -fsS http://127.0.0.1:8080/ -o /dev/null; then exit 0; fi
             sleep 2
