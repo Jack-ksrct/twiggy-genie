@@ -144,3 +144,41 @@ def bill(cart, p):
         estimated_minutes=eta,
         conflicts=conflicts,
     )
+
+
+def availability_bounds(profile, limits, servings, instant):
+    """Explain competing preferences without returning ineligible menu items."""
+    budget = limits.get("cap", math.inf)
+    if profile.budget is not None:
+        budget = min(budget, profile.budget * 100 - int(profile.exclusive))
+    eta = profile.max_eta or math.inf
+    spice = limits.get("spice")
+    pairs = []
+    for key, restaurant in restaurants.items():
+        if not available(restaurant, profile.city, instant):
+            continue
+        for dish in menus[key]:
+            if not eligible(dish, profile):
+                continue
+            if spice == 1 and dish["spice_level"] < 4:
+                continue
+            if spice == -1 and dish["spice_level"] > 2:
+                continue
+            receipt = bill({dish["id"]: servings}, profile)
+            pairs.append((receipt["total_paise"], receipt["estimated_minutes"]))
+    return {
+        "servings": servings,
+        "minimum_total_paise": min((cost for cost, _ in pairs), default=None),
+        "fastest_in_budget": min(
+            (
+                minutes
+                for cost, minutes in pairs
+                if cost <= budget and minutes is not None
+            ),
+            default=None,
+        ),
+        "cheapest_on_time_paise": min(
+            (cost for cost, minutes in pairs if minutes is not None and minutes <= eta),
+            default=None,
+        ),
+    }

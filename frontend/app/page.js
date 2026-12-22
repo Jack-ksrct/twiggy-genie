@@ -459,7 +459,7 @@ export default function Page() {
     if (
       items.length &&
       subtotal + subtotal / 20 + 2000 >
-        Math.min(f.cap ?? Infinity, profile.budget * 100)
+        Math.min(f.cap ?? Infinity, (profile.budget ?? Infinity) * 100)
     )
       throw Error('BUDGET_EXCEEDED')
     if (items.some((d) => !matches(d, f))) throw Error('RESTRICTED')
@@ -473,7 +473,7 @@ export default function Page() {
       )
     if (q) check(items)
     const c = add
-      ? await call('add_to_cart', line(d, 1))
+      ? await call('add_to_cart', line(d, d.servings ?? 1))
       : await call(
           'edit',
           items.map((x) => line(x, x.quantity)),
@@ -661,7 +661,8 @@ export default function Page() {
         if (!d) return say('Which meal would you like me to look up?')
         return change(
           d,
-          (cart.items.find((x) => x.id === d.id)?.quantity || 0) + 1,
+          (cart.items.find((x) => x.id === d.id)?.quantity || 0) +
+            (d.servings ?? 1),
           true,
         )
       }
@@ -683,6 +684,7 @@ export default function Page() {
         kind,
         message,
         picks,
+        followUp,
         cart: updated,
         limits,
         quote: bill,
@@ -706,6 +708,7 @@ export default function Page() {
       ].join(' → ')
       say(message, {
         picks,
+        followUp,
         bill: bill?.receipt || (kind === 'view' ? updated : null),
         tools,
       })
@@ -835,6 +838,18 @@ export default function Page() {
                           </small>
                         )}
                         {m.text}
+                        {m.followUp && i === messages.length - 1 && (
+                          <div>
+                            <button
+                              type="button"
+                              className="link"
+                              disabled={busy}
+                              onClick={() => send(m.followUp)}
+                            >
+                              {m.followUp}
+                            </button>
+                          </div>
+                        )}
                         {m.picks?.map((d) => (
                           <div className="dish" key={d.id}>
                             <div>
@@ -866,20 +881,24 @@ export default function Page() {
                                 d.r.name +
                                 ', ' +
                                 money(d.total_paise) +
-                                ' for one delivered'
+                                ' for ' +
+                                (d.servings ?? 1) +
+                                ' delivered'
                               }
                               onClick={() =>
                                 run(() =>
                                   change(
                                     d,
                                     (cart.items.find((x) => x.id === d.id)
-                                      ?.quantity || 0) + 1,
+                                      ?.quantity || 0) + (d.servings ?? 1),
                                     true,
                                   ),
                                 )
                               }
                             >
-                              <Plus size={15} /> Add · {money(d.total_paise)}
+                              <Plus size={15} /> Add{' '}
+                              {d.servings > 1 ? '× ' + d.servings : ''} ·{' '}
+                              {money(d.total_paise)}
                             </button>
                           </div>
                         ))}

@@ -22,6 +22,12 @@ const call = async (name, args = {}) => {
 const r = (await call('search_restaurants')).restaurants[0]
 if (!r) {
   await c.close()
+  if (process.argv.includes('--discovery-only-if-closed')) {
+    console.log(
+      'No open kitchens. Gateway discovery passed. Checkout runs on the fixed clock.',
+    )
+    process.exit(0)
+  }
   throw Error(
     'No eligible restaurant is currently open. Use the evaluation server for a fixed 19:00 IST clock.',
   )

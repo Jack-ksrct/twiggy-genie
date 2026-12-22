@@ -49,6 +49,28 @@ class CommerceTests(unittest.TestCase):
         self.assertEqual(quote["receipt"], bill)
         return {"confirmation_id": quote["confirmation_id"]}
 
+    def test_tradeoff_keeps_diet_and_checks_full_price_against_eta(self):
+        profile = api.store.clean(
+            api.Profile(city="Bengaluru", diet="veg", allergens=["peanut"], max_eta=30)
+        )
+        result = api.availability_bounds(
+            profile, {"cap": 29999, "spice": 1}, 1, api.now()
+        )
+        self.assertEqual(result["fastest_in_budget"], 48)
+        self.assertEqual(result["cheapest_on_time_paise"], 30560)
+        self.assertEqual(profile.max_eta, 30)
+        self.assertEqual(profile.allergens, ["peanut"])
+
+    def test_serving_floor_includes_one_delivery_fee_and_respects_closing(self):
+        profile = api.store.clean(api.Profile(city="Pune", diet="veg", budget=400))
+        bounds = api.availability_bounds(profile, {}, 10, api.now())
+        self.assertEqual(bounds["minimum_total_paise"], 98600)
+        self.assertIsNone(bounds["fastest_in_budget"])
+        closed = api.availability_bounds(profile, {}, 10, api.now().replace(hour=4))
+        self.assertIsNone(closed["minimum_total_paise"])
+        self.assertIsNone(closed["fastest_in_budget"])
+        self.assertIsNone(closed["cheapest_on_time_paise"])
+
     def test_rejected_replacement_preserves_cart_and_quote(self):
         quote = self.preview()
         before = self.account()["cart"]

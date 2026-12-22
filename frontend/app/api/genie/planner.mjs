@@ -1,5 +1,5 @@
 import { connect, rest } from './client.mjs'
-import { parse, rank, line } from '../../agent.mjs'
+import { parse, rank, line, money } from '../../agent.mjs'
 
 export async function invoke(client, name, args = {}) {
   const r = await client.callTool({ name, arguments: args })
@@ -135,7 +135,68 @@ export async function runTurn(auth, text, emit = () => {}) {
         { limits },
       )
     const named = t.match(/\bfrom (.+?)(?:,|$)/)?.[1]
-    const { restaurants } = await call('search_restaurants', {})
+    const { restaurants, availability } = await call(
+      'search_restaurants',
+      me.cart.items.length ? {} : { explain_servings: q },
+    )
+    const cap = Math.min(
+      limits.cap ?? Infinity,
+      me.profile.budget
+        ? me.profile.budget * 100 - Number(me.profile.exclusive)
+        : Infinity,
+    )
+    const conflict = (reason, message, options = {}) =>
+      done('clarify', message, {
+        limits,
+        conflict: { reason, quantity: q, availability },
+        ...options,
+      })
+    const city = me.profile.city
+    const minimum = availability?.minimum_total_paise
+    const dessert = /\bdesserts?\b/.test(t)
+    if (minimum != null && minimum > cap && !named) {
+      const requested = dessert
+        ? 'a dessert'
+        : q === 1
+          ? 'a meal'
+          : `${q} servings`
+      const boundary =
+        cap % 100 === 99
+          ? 'under ' + money(cap + 1)
+          : 'at or below ' + money(cap)
+      const followUp =
+        q > 1
+          ? 'Show me one serving'
+          : minimum <=
+              (me.profile.budget ?? Infinity) * 100 -
+                Number(me.profile.exclusive)
+            ? 'Show meals under ₹' + (Math.floor(minimum / 100) + 1)
+            : null
+      const question =
+        q > 1
+          ? 'Bills above ₹2,000 also need a second confirmation. Would you like to see options for one serving?'
+          : 'Would you like to review your budget or try another time?'
+      return conflict(
+        'PRICE_FLOOR',
+        `I can’t find ${requested} in ${city} ${boundary}. The lowest total for ${q} ${q === 1 ? 'serving' : 'servings'} of any eligible dish is ${money(minimum)}, including delivery and tax. ${question}`,
+        { followUp },
+      )
+    }
+    if (
+      limits.eta &&
+      availability?.fastest_in_budget > limits.eta &&
+      availability.cheapest_on_time_paise > cap &&
+      !named
+    ) {
+      const food = limits.spice === 1 ? 'spicy meal' : 'meal'
+      return conflict(
+        'TIME_AND_PRICE',
+        `The fastest ${food} in budget takes about ${availability.fastest_in_budget} minutes. The lowest total within ${limits.eta} minutes is ${money(availability.cheapest_on_time_paise)}. Would you prefer a longer wait or a higher budget?`,
+        {
+          followUp: `Show meals within ${availability.fastest_in_budget} minutes`,
+        },
+      )
+    }
     if (!restaurants.length && !named) {
       return done(
         'unavailable',
@@ -148,12 +209,16 @@ export async function runTurn(auth, text, emit = () => {}) {
         (!named || r.name.toLowerCase() === named) &&
         (!me.cart.items.length || me.cart.items[0].restaurant_id === r.id),
     )
-    if (named && !active.length)
-      return done(
-        'unavailable',
-        'That restaurant is unavailable for this city and profile. Would you like another restaurant?',
-        { limits },
+    if (named && !active.length) {
+      return conflict(
+        'RESTAURANT_UNAVAILABLE',
+        `I can’t find “${named}” among the available kitchens in ${city}. ` +
+          (restaurants.length
+            ? 'Would you like to see dishes from other restaurants?'
+            : 'Would you like to check the restaurant name or delivery city?'),
+        { followUp: restaurants.length ? 'Show me top rated dishes' : null },
       )
+    }
     const rows = []
     for (let i = 0; i < active.length; i += 4) {
       const batch = await Promise.all(
@@ -210,17 +275,39 @@ export async function runTurn(auth, text, emit = () => {}) {
     const picks = ranked
       .filter((d) => {
         const value = subtotal + d.price * 100 * q
-        return (
-          value + value / 20 + 2000 <=
-          Math.min(
-            limits.cap ?? Infinity,
-            (me.profile.budget ?? Infinity) * 100,
-          )
-        )
+        return value + value / 20 + 2000 <= cap
       })
       .filter((d, i, a) => a.findIndex((x) => x.name === d.name) === i)
       .slice(0, 4)
     if (!picks.length) {
+      if (!me.cart.items.length && (dessert || required.length)) {
+        // A fallback must be selected explicitly. Never substitute it in a draft.
+        const alternatives = rank(rows, '', limits)
+          .filter((d) => !dessert || d.r.cuisine !== 'Desserts')
+          .filter((d) => !required.length || !exact(d))
+          .filter((d) => d.price * 105 * q + 2000 <= cap)
+          .sort((a, b) => {
+            const score = (d) =>
+              required.filter((w) => d.name.toLowerCase().includes(w)).length
+            return score(b) - score(a)
+          })
+          .filter((d, i, all) => all.findIndex((x) => x.name === d.name) === i)
+          .slice(0, 2)
+          .map((d) => ({
+            ...d,
+            servings: q,
+            total_paise: d.price * 105 * q + 2000,
+          }))
+        const label = dessert ? 'a dessert' : required.join(' ')
+        const question = alternatives.length
+          ? `Would you like one of these alternatives? Prices include delivery and tax for ${q} ${q === 1 ? 'serving' : 'servings'}.`
+          : 'Would you like to try a different dish?'
+        return conflict(
+          'DISH_UNAVAILABLE',
+          `I couldn’t find ${label} that fits your request in ${city}. ${question}`,
+          alternatives.length ? { picks: alternatives } : {},
+        )
+      }
       if (allergies.size && /allerg|without|free|exclude|avoid|no /.test(t)) {
         return done(
           'refuse',

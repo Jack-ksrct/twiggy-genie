@@ -11,8 +11,16 @@ class Restaurant(TypedDict):
     provisional_minutes: int | None
 
 
+class Availability(TypedDict):
+    servings: int
+    minimum_total_paise: int | None
+    fastest_in_budget: int | None
+    cheapest_on_time_paise: int | None
+
+
 class Restaurants(TypedDict):
     restaurants: list[Restaurant]
+    availability: NotRequired[Availability | None]
 
 
 class Dish(TypedDict):

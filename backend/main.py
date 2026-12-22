@@ -23,6 +23,7 @@ from .commerce import (
     IST,
     Input,
     Profile,
+    availability_bounds,
     available,
     bill,
     dishes,
@@ -411,13 +412,21 @@ def search(
     min_rating: float = 0,
     max_price: int | None = None,
     veg: bool = False,
+    explain_servings: StrictInt | None = None,
 ) -> contracts.Restaurants:
-    """Find open restaurants with eligible meals in the profile city."""
-    return {
+    """Find eligible restaurants. Optionally give citywide price/time bounds for equal servings."""
+    result = {
         "restaurants": search_restaurants(
             query, cuisine, min_rating, max_eta, ctx, max_price, veg
         )
     }
+    if explain_servings is not None:
+        if not 1 <= explain_servings <= 99:
+            raise ValueError("Servings must be between 1 and 99")
+        result["availability"] = availability_bounds(
+            ctx.profile, ctx.limits, explain_servings, now()
+        )
+    return result
 
 
 @server.tool(name="get_menu")

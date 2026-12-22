@@ -53,7 +53,30 @@ jobs:
           docker cp frontend/smoke.mjs twiggy:/srv/twiggy/frontend/
           docker exec twiggy node --test frontend/security.test.mjs
           docker exec twiggy node frontend/web-smoke.mjs
-          docker exec -e TWIGGY_API=http://127.0.0.1:8080 twiggy node frontend/smoke.mjs
+          docker exec -e TWIGGY_API=http://127.0.0.1:8080 twiggy node frontend/smoke.mjs --discovery-only-if-closed
+          docker stats --no-stream twiggy
+      - name: Run checkout and the original 40 intents at 19:00 IST
+        run: |
+          # Only this second, loopback-only test process uses a fixed restaurant clock.
+          # The production API above and quote expiration both use real time.
+          docker exec pg createdb -U twiggy twiggy_eval
+          docker exec -d -e DATABASE_URL="${DATABASE_URL%/*}/twiggy_eval" twiggy python -c '
+          import uvicorn
+          import backend.main as api
+          api.now = lambda: api.datetime(2026, 12, 21, 19, tzinfo=api.IST)
+          uvicorn.run(api.app, host="127.0.0.1", port=8011, log_level="warning")
+          '
+          for file in eval.mjs eval-controls.mjs verify-conflict.mjs; do
+            docker cp "frontend/$file" twiggy:/srv/twiggy/frontend/
+          done
+          export TWIGGY_API=http://127.0.0.1:8011
+          for attempt in {1..30}; do
+            if docker exec twiggy python -c "import urllib.request; urllib.request.urlopen('$TWIGGY_API/openapi.json',timeout=2)" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          docker exec -e TWIGGY_API twiggy node frontend/smoke.mjs
+          docker exec -e TWIGGY_API -e EVAL_REPORT=/tmp/eval.json twiggy node frontend/eval.mjs
+          docker exec twiggy node -e "const {summary:s}=require('/tmp/eval.json'); if (s.total!==40 || s.passed<33 || s.violations) process.exit(1)"
           docker stats --no-stream twiggy
       - name: Diagnostics
         if: failure()
