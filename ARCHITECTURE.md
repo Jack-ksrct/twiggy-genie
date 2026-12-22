@@ -21,6 +21,13 @@ flowchart LR
 
 The same eight MCP tools serve external clients and the chat. Additional web operations use FastAPI. The gateway only exposes Next.js, POST /api/eval/token and the MCP endpoint. Port 8012 is a loopback-only planner. The catalog is indexed in memory from the supplied immutable files. It retains original IDs and keeps untrusted restaurant descriptions out of the model prompt, tool results and checkout authority.
 
+### Session boundaries
+
+1. The gateway checks the host and, where supplied, the browser origin of API requests. The web route requires a matching origin and JSON. External MCP clients can omit Origin. The gateway strips external requests of the internal client marker, browser cookies on the MCP route and untrusted forwarding headers.
+2. Public evaluation tokens work on the external MCP channel. Browser guests use a separate internal endpoint. The web app uses its own tokens for internal REST calls and the same eight MCP tools. A database lookup checks the digest of the entire scoped token, the expected channel and expiration. The SDK adapter moves blocking transactions off the event loop and returns a generic error for unexpected failures.
+3. The web session stays in an HTTP-only cookie. The UI receives a non-authorizing tag for the current session. After account changes, requests from a stale tab are rejected instead of updating the new account. Tabs receive a timestamp when the account changes. Browsers with Web Locks serialize the initial session check and guest creation. Server checks still apply without Web Locks.
+4. The launcher removes database connection settings from the child environments of the gateway, Next.js and the model. All application processes in the container still run under one operating system account.
+
 ## Agent decisions
 
 A grammar constrains Qwen to an intent, query string and quantity. The application validates the action, uses query relevance in ranking and only accepts quantity changes expressed by the user. The model cannot approve a bill. Explicit requests can create a draft. Ambiguous turns ask a question, discovery shows choices and an unambiguous edit changes a specific line. Chat responses and tool progress travel as NDJSON. The UI polls an active order every five seconds. Limited Hinglish normalization supports phrases like “Mujhe kuch teekha 300 ke andar dikhao”.
@@ -38,7 +45,7 @@ The evaluator initially caught a chicken roll ranked as chicken biryani because 
 
 ## Operating the deployment
 
-Build the Dockerfile on Linux x86-64. Point DATABASE_URL at a dedicated PostgreSQL database with permission to create tables and indexes. Follow the provider's TLS requirements. The process starts the web app, model, FastAPI and gateway. Put HTTPS in front of the gateway and expose only PORT (default 8080). Configure secrets in the host. The image enables Secure cookies. Use a service with sufficient memory for the 1.1 GB weights, inference buffers, Node and Python processes. On Windows the local launcher uses a private cluster and creates distinct app, test and evaluation databases.
+Build the Dockerfile on Linux x86-64. Point DATABASE_URL at a dedicated PostgreSQL database with permission to create tables and indexes. Follow the provider's TLS requirements. The process starts the web app, model, FastAPI and gateway. Put HTTPS in front of the gateway and expose only PORT (default 8080). Configure secrets in the host. The image enables Secure cookies. Set PUBLIC_ORIGIN to the exact HTTPS origin for a deployment with a fixed hostname. The upstream proxy must preserve that host. Without this setting the HTTPS gateway relies on the hosting layer to validate the host. Local HTTP defaults to loopback hostnames. Use a service with sufficient memory for the 1.1 GB weights, inference buffers, Node and Python processes. On Windows the local launcher uses a private cluster and creates distinct app, test and evaluation databases.
 
 For hosted verification set TWIGGY_API to the HTTPS origin and run node frontend/smoke.mjs. Set WEB_ORIGIN for the web smoke test. Both create synthetic data and the MCP test needs at least one open restaurant. Keep accepted test results separate from production telemetry. No live payment or delivery integrations exist.
 

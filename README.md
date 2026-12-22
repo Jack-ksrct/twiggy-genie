@@ -45,6 +45,8 @@ $session = Invoke-RestMethod -Method Post -Uri "$base/api/eval/token" -ContentTy
 
 Configure Streamable HTTP at `$base/mcp` with the header `Authorization: Bearer <value of $session.token>`. Tokens expire after 12 hours. Never commit one. Supported diets are veg, jain, eggetarian and nonveg. All eight tools have input and output schemas.
 
+Browser sessions and external MCP tokens are separate. After upgrading from an earlier version, reload your browser and sign in again. Issue a new evaluation token for each external test identity. Registered accounts and order history persist. Use demo data only.
+
 - search_restaurants and get_menu find eligible options. Set explain_servings on search_restaurants to an integer from 1 to 99 for citywide estimates of the lowest total, fastest option within budget and cheapest option within the requested time. The estimates use equal servings of one eligible dish, independent of the cart and any restaurant search terms. No cart changes occur.
 - add_to_cart and view_cart manage the bill. Web replacements, removals and swaps use authenticated PUT /api/cart.
 - preview_order creates a confirmation_id. Ask the customer before calling place_order with that ID. An external evaluation host attests consent through this call. If second_confirmation is true, ask again and retry with high_value_approved=true. The web client records approval separately.
@@ -67,20 +69,20 @@ The evaluation starts its own server on port 8011 with a fixed restaurant clock 
 
 | Local run | Result |
 |---|---:|
-| Backend tests | 28/28 |
-| Gateway security checks | 8/8 |
+| Backend tests | 31/31 |
+| Gateway, session and input checks | 13/13 |
 | Original task success | 33/40 (82.5%) |
 | Remaining requests with catalog conflicts verified separately | 7/7 |
 | Simulated checkouts after explicit changes | 7/7 |
 | Detected constraint violations | 0 |
 | Mean MCP calls per intent | 9.15 |
-| Mean latency | 1,854.8 ms |
+| Mean latency | 1,531.17 ms |
 | Local model calls | 34 |
 | External inference cost | $0 |
 
 [Per-intent results](eval-results.json) include all failures, tool names, model plans and elapsed times. Mean calls exclude the deliberate negative checkout probe and REST calls. Latency includes account setup and verification. Cost excludes hardware and electricity. Six ambiguous turns used deterministic clarification. Follow-up simulations and two additional controls are excluded from the original task score, call counts and timing.
 
-The [Linux container run](https://github.com/Jack-ksrct/twiggy-genie/actions/runs/50970161382) reproduced the 33 original passes, seven verified conflicts, seven simulated follow-up checkouts and zero detected violations. With Qwen on one CPU and a 2 GiB memory limit, mean latency was 6,604.73 ms per original intent. This is a single-user test.
+The [Linux container run](https://github.com/Jack-ksrct/twiggy-genie/actions/runs/50974486114) passed all 31 backend tests and 13 gateway, session and input checks. It reproduced the 33 original passes, seven verified conflicts, seven simulated follow-up checkouts and zero detected violations. With Qwen on one CPU and a 2 GiB memory limit, mean latency was 5,822.23 ms per original intent. This is a single-user test.
 
 ### What happened in the other seven cases
 
@@ -105,4 +107,4 @@ Read the [local test results and remaining release checks](SECURITY.md) before d
 
 [Architecture and deployment notes](ARCHITECTURE.md) cover the gateway, database, model and limitations. The Dockerfile targets a Linux x86-64 service with external PostgreSQL. The public endpoint must serve both /api/eval/token and /mcp on the same origin. Use the smoke client against the hosted origin before submission.
 
-For [Vercel Container Runtime](https://vercel.com/docs/functions/runtimes/container) (beta), import the repository root, select **Container**, set `PORT=8080` in project settings and provide a dedicated managed PostgreSQL connection string as `DATABASE_URL`. Keep secure cookies enabled. Allow for model loading after idle shutdown. The [Linux workflow](.github/workflows/linux.yml) runs the image with temporary PostgreSQL, one CPU and 2 GiB memory. Hosted cold starts, HTTPS and external MCP access still need a live deployment check.
+For [Vercel Container Runtime](https://vercel.com/docs/functions/runtimes/container) (beta), import the repository root, select **Container**, set `PORT=8080` in project settings and provide a dedicated managed PostgreSQL connection string as `DATABASE_URL`. Set `PUBLIC_ORIGIN` to the final HTTPS origin and keep `COOKIE_SECURE=1`. Allow for model loading after idle shutdown. The [Linux workflow](.github/workflows/linux.yml) runs the image with temporary PostgreSQL, one CPU and 2 GiB memory. Hosted cold starts, HTTPS and external MCP access still need a live deployment check.
