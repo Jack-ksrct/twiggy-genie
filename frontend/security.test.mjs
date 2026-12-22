@@ -5,6 +5,9 @@ import { fileURLToPath } from 'node:url'
 import {
   budgetDecision,
   capLabel,
+  foodQuery,
+  latestPick,
+  orderStatus,
   exclusionClarification,
   mealPreferences,
   openSession,
@@ -362,4 +365,123 @@ test('nonveg search text is a diet filter, not a dish name', () => {
     rank(rows, text, parse(text, {})).map((d) => d.veg_type),
     ['nonveg'],
   )
+})
+
+test('a combined budget and search uses the stricter amount including paise', () => {
+  for (const t of [
+    'my budget is 5k, suggest food under ₹300',
+    'show meals under Rs. 300, budget 5000',
+    'under INR 300.00 in 30 minutes',
+  ])
+    assert.equal(parse(t).cap, 29999, t)
+  assert.equal(parse('within ₹300').cap, 30000)
+  assert.equal(parse('less than ₹2,000.50').cap, 200049)
+  assert.equal(parse('under 30 mins', { cap: 50000 }).cap, 50000)
+  assert.equal(parse('under 30 mins').eta, 29)
+  assert.equal(parse('within an hour').eta, 60)
+  assert.equal(parse('within 1 hour and under 250').cap, 24999)
+})
+
+test('searching for egg dishes or eggetarian meals does not return meat', () => {
+  const rows = ['Egg Biryani', 'Chicken Biryani', 'Veg Dum Biryani'].map(
+    (name, i) => ({
+      name,
+      veg_type: ['egg', 'nonveg', 'veg'][i],
+      allergens: i ? [] : ['egg'],
+      total_paise: 21100,
+      estimated_minutes: 25,
+      r: { name: 'Test', cuisine: 'Indian' },
+    }),
+  )
+  assert.deepEqual(rank(rows, 'egg biryani', {}), [rows[0]])
+  assert.deepEqual(rank(rows, 'eggetarian', parse('eggetarian')), [
+    rows[0],
+    rows[2],
+  ])
+  assert.deepEqual(rank(rows, 'non veg', parse('non veg')), [rows[1]])
+  assert.deepEqual(rank(rows, 'veg biryani', parse('veg biryani')), [rows[2]])
+})
+
+test('recognized exclusions are filters, never required dish names', () => {
+  const text = 'chicken under ₹300, no eggs and no dairy'
+  assert.equal(exclusionClarification(text), null)
+  assert.deepEqual(parse(text).avoid, ['egg', 'dairy'])
+  assert.equal(foodQuery(text).replace(',', '').trim(), 'chicken')
+  assert.equal(exclusionClarification('avoid peanuts, under ₹300'), null)
+  assert.ok(exclusionClarification('no milk and no sesame'))
+})
+
+test('negative orders, unsupported vegan requests and zero limits need clarification', async () => {
+  for (const t of [
+    "don't order biryani",
+    'cancel order',
+    'vegan meal',
+    'under 0',
+    'within 0 minutes',
+  ]) {
+    const result = await runTurn('', t)
+    assert.equal(result.kind, 'clarify')
+    assert.deepEqual(result.trace, [])
+  }
+})
+
+test('ordinal add never selects a pick from before an unsuccessful search', () => {
+  const old = { picks: [{ id: 'old' }] }
+  assert.equal(latestPick([old, { search: true }], 0), undefined)
+  assert.equal(latestPick([old, { stale: true }], 0), undefined)
+  assert.equal(
+    latestPick([old, { picks: [{ id: 'new' }] }, { text: 'updated cart' }], 0)
+      .id,
+    'new',
+  )
+})
+
+test('late status replies cannot undo delivery, cancellation or another order', () => {
+  const recent = { order_id: 'A', status: 'PREPARING', remaining_minutes: 12 }
+  assert.equal(orderStatus(recent, { ...recent, status: 'ACCEPTED' }), recent)
+  assert.equal(orderStatus(recent, { ...recent, order_id: 'B' }), recent)
+  assert.equal(
+    orderStatus(recent, { ...recent, remaining_minutes: 14 }).remaining_minutes,
+    12,
+  )
+  for (const status of ['CANCELLED', 'DELIVERED']) {
+    const done = { ...recent, status }
+    assert.equal(orderStatus(done, recent), done)
+  }
+})
+
+test('old tab cannot add, preview, clear filters or change search after profile save', async () => {
+  const res = await send({
+    name: 'guest',
+    args: { city: 'Chennai', diet: 'all', budget: 5000 },
+  })
+  const cookie = res.headers.get('set-cookie').split(';')[0]
+  const { sessionTag, cart, profile } = await res.json()
+  const auth = { cookie, 'x-twiggy-session': sessionTag }
+  const version = cart.version
+  const saved = await (
+    await send(
+      {
+        name: 'profile',
+        args: { version, profile: { ...profile, diet: 'veg' } },
+      },
+      auth,
+    )
+  ).json()
+  for (const [name, args] of [
+    [
+      'add_to_cart',
+      { version, restaurant_id: 'R120', dish_id: 'D2991', quantity: 1 },
+    ],
+    ['preview_order', { version }],
+    ['clearSearch', { version }],
+    ['turn', { version, text: 'spicy food under ₹250' }],
+  ]) {
+    const reply = await send({ name, args }, auth)
+    assert.match(await reply.text(), /STALE_CART/, name)
+  }
+  const state = await (await send({ name: 'me' }, auth)).json()
+  assert.deepEqual(state.cart, saved.cart)
+  assert.deepEqual(state.limits, {})
+  assert.equal((await send({ name: 'logout' }, auth)).status, 200)
 })

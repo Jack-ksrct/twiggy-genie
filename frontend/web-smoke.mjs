@@ -9,6 +9,11 @@ const browserOrigin =
 let cookie = ''
 let sessionTag
 async function post(name, args, expected = 200) {
+  if (
+    ['turn', 'add_to_cart', 'preview_order'].includes(name) &&
+    args?.version == null
+  )
+    args = { ...args, version: (await post('me')).cart.version }
   const res = await fetch(origin + '/api/genie', {
     method: 'POST',
     headers: {
@@ -33,7 +38,7 @@ async function post(name, args, expected = 200) {
       assert.match(value, /;\s*Secure/i)
     }
   }
-  if (name === 'turn') {
+  if (name === 'turn' && expected === 200) {
     const stream = (await res.text()).trim().split('\n').map(JSON.parse)
     assert.ok(stream.some((r) => r.progress))
     assert.ok(stream.some((r) => r.reply))

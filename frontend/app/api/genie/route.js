@@ -74,7 +74,14 @@ export async function POST(request) {
       return Response.json({ ...me, sessionTag: sessionTag(token) })
     }
     if (
-      (name === 'profile' || name === 'edit') &&
+      [
+        'profile',
+        'edit',
+        'add_to_cart',
+        'turn',
+        'preview_order',
+        'clearSearch',
+      ].includes(name) &&
       !Number.isSafeInteger(args.version)
     )
       return Response.json({ error: 'STALE_CART' }, { status: 409 })
@@ -84,8 +91,10 @@ export async function POST(request) {
       return Response.json(await rest('/api/cart/draft', 'POST', args, auth))
     if (name === 'reset')
       return Response.json(await rest('/api/chat/reset', 'POST', args, auth))
-    if (name === 'decline')
-      return Response.json(await rest('/api/decline', 'POST', {}, auth))
+    if (name === 'clearSearch')
+      return Response.json(await rest('/api/limits/clear', 'POST', args, auth))
+    if (name === 'decline' && typeof args.confirmation_id === 'string')
+      return Response.json(await rest('/api/decline', 'POST', args, auth))
     if (name === 'edit')
       return Response.json(await rest('/api/cart', 'PUT', args, auth))
     if (name === 'turn' || name === 'discover') {
@@ -97,7 +106,7 @@ export async function POST(request) {
             )
           try {
             if (name === 'turn') {
-              const result = await runTurn(auth, args.text, send)
+              const result = await runTurn(auth, args.text, send, args.version)
               for (const chunk of result.message.match(/.{1,28}(?:\s|$)/gu) ||
                 []) {
                 send({ reply: chunk })
@@ -119,7 +128,7 @@ export async function POST(request) {
             }
           } catch (error) {
             const reason = error.message.match(
-              /BUDGET_EXCEEDED|UNAVAILABLE|RESTRICTED|ETA_EXCEEDED|PREVIEW_REQUIRED|STALE_CART|SWITCH_REQUIRED|Invalid or expired token/i,
+              /BUDGET_EXCEEDED|UNAVAILABLE|RESTRICTED|ETA_EXCEEDED|PREVIEW_REQUIRED|STALE_CART|SWITCH_REQUIRED|QUANTITY_LIMIT|Invalid or expired token/i,
             )
             send({
               error:

@@ -29,8 +29,8 @@ from .commerce import (
     bill,
     dishes,
     eligible,
-    menus,
     exclusions,
+    menus,
     restaurants,
     travel,
 )
@@ -99,8 +99,11 @@ def me(s=Depends(current, scope="function")):
     orders = [
         store.advance(s.db, row[0], s.owner)
         for row in s.db.execute(
-            "select id from orders where owner=%s order by created desc limit 10",
-            (s.owner,),
+            """select id from orders where owner=%s and
+               (next_due is not null or id in
+                (select id from orders where owner=%s order by created desc limit 10))
+               order by created desc""",
+            (s.owner, s.owner),
         ).fetchall()
     ]
     return dict(
@@ -165,6 +168,7 @@ def reset_chat(body: Revision, s=Depends(current, scope="function")):
 
 
 class Limits(Input):
+    version: int | None = Field(None, ge=0)
     cap: int | None = Field(None, ge=0)
     eta: int | None = Field(None, gt=0)
     avoid: list[str] = Field(default_factory=list, max_length=32)
@@ -174,7 +178,9 @@ class Limits(Input):
 
 @app.put("/api/limits")
 def restrict(body: Limits, s=Depends(current, scope="function")):
-    new = body.model_dump(exclude_none=True)
+    if body.version is not None:
+        Revision(version=body.version).check(s)
+    new = body.model_dump(exclude_none=True, exclude={"version"})
     # A newly stated search budget starts a fresh decision for every restaurant.
     if "cap" in new:
         s.limits.pop("profile_budget_for", None)
@@ -182,6 +188,17 @@ def restrict(body: Limits, s=Depends(current, scope="function")):
         new["avoid"] = sorted(set(s.limits.get("avoid", [])) | exclusions(new["avoid"]))
     except ValueError:
         raise HTTPException(422, "Unknown allergen")
+    if "diet" in new:
+        # A meat-only diet is disjoint from the vegetarian/egg diets.
+        # Keep the current restriction until the shopper edits preferences.
+        current_diet = s.profile.diet
+        if current_diet != "all" and (current_diet == "nonveg") != (
+            new["diet"] == "nonveg"
+        ):
+            if body.version is not None:
+                raise HTTPException(409, "RESTRICTED")
+            # Legacy limit updates still apply the other, stricter constraints.
+            new["diet"] = current_diet
     if "diet" in s.limits and "diet" in new:
         new["diet"] = max(
             [new["diet"], s.limits["diet"]],
@@ -191,6 +208,17 @@ def restrict(body: Limits, s=Depends(current, scope="function")):
     s.version += 1
     s.quote = None
     return s.limits
+
+
+@app.post("/api/limits/clear")
+def clear_search(body: Revision, s=Depends(current, scope="function")):
+    body.check(s)
+    # Keep dietary restrictions and allergens until explicitly edited.
+    for key in ("cap", "profile_budget_for", "eta", "spice"):
+        s.limits.pop(key, None)
+    s.version += 1
+    s.quote = None
+    return me(s)
 
 
 def now():
@@ -369,8 +397,10 @@ def replace_cart(lines: list[Line] | CartEdit, s=Depends(current, scope="functio
             choices = set(s.limits.get("profile_budget_for", []))
             choices.add(lines[0].restaurant_id)
             s.limits["profile_budget_for"] = sorted(choices)
-        if s.cart and not cart:
-            forget_budget_choice(s, dishes[next(iter(s.cart))]["restaurant_id"])
+        if s.cart:
+            original = dishes[next(iter(s.cart))]["restaurant_id"]
+            if not cart or original != lines[0].restaurant_id:
+                forget_budget_choice(s, original)
         result = snapshot(s, cart)
         # Allow removals even when another line still conflicts with new limits.
         reducing = (
@@ -546,7 +576,9 @@ def verify(s, key):
 
 
 @app.post("/api/decline")
-def decline(s=Depends(current, scope="function")):
+def decline(body: Approval | None = None, s=Depends(current, scope="function")):
+    if body and s.quote and body.confirmation_id != s.quote["confirmation_id"]:
+        raise HTTPException(409, "BILL_CHANGED")
     s.quote = None
     return {"ok": True}
 
@@ -637,9 +669,15 @@ def menu(
 @server.tool(name="add_to_cart")
 @authorized
 def add(
-    ctx: Context, restaurant_id: str, dish_id: str, quantity: StrictInt
+    ctx: Context,
+    restaurant_id: str,
+    dish_id: str,
+    quantity: StrictInt,
+    version: StrictInt | None = None,
 ) -> contracts.Bill:
-    """Add eligible servings to the user's cart."""
+    """Add servings. Supply the last seen cart version to reject concurrent edits."""
+    if version is not None:
+        Revision(version=version).check(ctx)
     return add_to_cart(
         Line(restaurant_id=restaurant_id, dish_id=dish_id, quantity=quantity), ctx
     )
@@ -654,8 +692,10 @@ def cart(ctx: Context) -> contracts.Bill:
 
 @server.tool(name="preview_order")
 @authorized
-def preview(ctx: Context) -> contracts.Quote:
+def preview(ctx: Context, version: StrictInt | None = None) -> contracts.Quote:
     """Issue a 180 second quote. Wait for explicit customer consent before placement."""
+    if version is not None:
+        Revision(version=version).check(ctx)
     q = preview_order(ctx)
     q["web"] = ctx.request_web
     return q

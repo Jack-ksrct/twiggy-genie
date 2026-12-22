@@ -81,6 +81,9 @@ def database():
 
 
 def clean(profile):
+    profile.address = profile.address.strip()
+    if not profile.address:
+        raise HTTPException(422, "Delivery address is required")
     if (profile.lat is None) != (profile.lng is None):
         raise HTTPException(422, "Supply both lat and lng")
     if profile.lat is None:
@@ -256,7 +259,7 @@ def advance(db, key, owner=None, cancel=False):
         new = STATES[STATES.index(state) + 1]
         event(db, key, state, new)
         state = new
-    if cancel:
+    if cancel and state != "CANCELLED":
         if state not in STATES[:2]:
             raise HTTPException(409, "TOO_LATE_TO_CANCEL")
         event(db, key, state, "CANCELLED")

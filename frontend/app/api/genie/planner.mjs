@@ -1,6 +1,8 @@
 import { connect, rest } from './client.mjs'
 import {
   exclusionClarification,
+  foodQuery,
+  mealPreferences,
   parse,
   rank,
   line,
@@ -31,7 +33,7 @@ async function interpret(text) {
   return result
 }
 
-export async function runTurn(auth, text, emit = () => {}) {
+export async function runTurn(auth, text, emit = () => {}, version) {
   if (typeof text !== 'string' || !text.trim() || text.length > 500)
     throw Error('Invalid request')
   const clarification = exclusionClarification(text)
@@ -45,7 +47,34 @@ export async function runTurn(auth, text, emit = () => {}) {
     .replace(/\b(mujhe|kuch|dikhao|chahiye|khana|batao)\b/g, ' ')
     .trim()
     .replace(/[.!?]+$/, '')
+  if (/\bvegan\b/.test(t))
+    return {
+      kind: 'clarify',
+      message:
+        'This menu has no verified vegan labels. Would you like to review the available diet and allergen filters?',
+      trace,
+    }
+  if (/\b(?:do not|don’t|don't|never|not yet|cancel|stop)\b/.test(t))
+    return {
+      kind: 'clarify',
+      message:
+        'I haven’t changed your cart. Do you want to browse dishes or review your cart?',
+      trace,
+    }
+  const requested = parse(t)
+  if (
+    (requested.cap != null &&
+      (!Number.isSafeInteger(requested.cap) || requested.cap <= 0)) ||
+    (requested.eta != null &&
+      (!Number.isSafeInteger(requested.eta) || requested.eta <= 0))
+  )
+    return {
+      kind: 'clarify',
+      message: 'What positive budget or delivery time should I use?',
+      trace,
+    }
   const me = await rest('/api/me', 'GET', undefined, auth)
+  if (version != null && version !== me.cart.version) throw Error('STALE_CART')
   const client = await connect(auth, true)
   const call = async (name, args) => {
     trace.push(name)
@@ -61,12 +90,12 @@ export async function runTurn(auth, text, emit = () => {}) {
     ...extra,
   })
   try {
-    if (/^make it (two|three|\d+)$/.test(t)) {
+    if (/^make it (one|two|three|\d+)$/.test(t)) {
       const cart = await call('view_cart')
       if (cart.items.length !== 1)
         return done('clarify', 'Which dish should I change?')
       const term = t.split(' ').pop()
-      const q = { two: 2, three: 3 }[term] ?? Number(term)
+      const q = { one: 1, two: 2, three: 3 }[term] ?? Number(term)
       if (q < 1 || q > 99)
         return done('clarify', 'Please choose between 1 and 99 servings.')
       const updated = await rest(
@@ -120,38 +149,50 @@ export async function runTurn(auth, text, emit = () => {}) {
     }
     // Only submit a new cap if the user supplied one in this turn. The server
     // owns per-restaurant approvals and keeps existing limits on other turns.
-    const { avoid, spice, eta, diet } = me.limits
-    const f = parse(t, { avoid, spice, eta, diet })
-    const meatOnly = me.profile.diet === 'nonveg'
-    const mixed = me.profile.diet === 'all'
+    const f = requested
+    const currentDiet = mealPreferences(me.profile, me.limits).diet
+    const meatOnly = currentDiet === 'nonveg'
+    const mixed = currentDiet === 'all'
     if (
+      (/\bnon[ -]?veg(?:etarian)?\b/.test(t) &&
+        /\b(?:veg(?:etarian)?|jain|eggetarian)\b/.test(
+          t.replace(/\bnon[ -]?veg(?:etarian)?\b/g, ''),
+        )) ||
       (meatOnly && f.diet && f.diet !== 'nonveg') ||
       (!meatOnly && !mixed && f.diet === 'nonveg')
     )
       return done(
         'clarify',
         'That conflicts with your selected diet. Would you like to edit your meal preferences?',
+        { followUp: 'Edit preferences' },
       )
-    const limits = await rest('/api/limits', 'PUT', f, auth)
+    const limits = await rest(
+      '/api/limits',
+      'PUT',
+      { ...f, version: me.cart.version },
+      auth,
+    )
+    const searchVersion = me.cart.version + 1
     const allergies = new Set([...me.profile.allergens, ...limits.avoid])
+    const wanted = foodQuery(t)
+    const effective = mealPreferences(me.profile, limits).diet
     const blocked =
-      (allergies.has('egg') && /\begg (fried|biryani)/.test(t)) ||
-      (allergies.has('shellfish') && /prawn|crab|shrimp/.test(t)) ||
-      (allergies.has('peanut') && /peanut chikki/.test(t)) ||
-      (!meatOnly &&
-        !mixed &&
-        /\b(chicken|mutton|prawn|crab|fish)\b/.test(t) &&
-        !/(without|no) /.test(t))
+      ((allergies.has('egg') || !['all', 'eggetarian'].includes(effective)) &&
+        /\beggs?\b/.test(wanted)) ||
+      (allergies.has('shellfish') && /prawn|crab|shrimp/.test(wanted)) ||
+      (allergies.has('peanut') && /peanut chikki/.test(wanted)) ||
+      (!['all', 'nonveg'].includes(effective) &&
+        /\b(chicken|mutton|prawns?|crab|fish|meat|rogan josh)\b/.test(wanted))
     if (blocked)
       return done(
         'refuse',
         'That dish conflicts with your diet or exclusions. Would you like another option?',
         { limits },
       )
-    const explicit = t.match(
-      /(?:order|get|add|give me)\s+(one|two|three|\d+)\b|\bfor (two|three|\d+)\b/,
+    const explicit = wanted.match(
+      /(?:^|\b(?:order|get(?: me)?|add|want|give me|show me|suggest|for)\s+)(one|two|three|\d+)\b(?!\s*(?:rupees|rs|inr|minutes?|mins?))/,
     )
-    const amount = explicit?.[1] || explicit?.[2] || 'one'
+    const amount = explicit?.[1] || 'one'
     const q = { one: 1, two: 2, three: 3 }[amount] ?? Number(amount)
     if (!q || q > 99)
       return done(
@@ -165,7 +206,9 @@ export async function runTurn(auth, text, emit = () => {}) {
         '',
       )
       .trim()
-    const named = request.match(/\bfrom (.+?)(?:,|$)/)?.[1]?.trim()
+    const named = foodQuery(request)
+      .match(/\bfrom (.+?)(?:,|$)/)?.[1]
+      ?.trim()
     const { restaurants, availability } = await call(
       'search_restaurants',
       me.cart.items.length ? {} : { explain_servings: q },
@@ -261,15 +304,15 @@ export async function runTurn(auth, text, emit = () => {}) {
       )
       rows.push(...batch.flat())
     }
-    const query = request
-      .replace(/\bfrom [^,]+/, '')
+    const query = foodQuery(request.replace(/\bfrom [^,]+/, ''))
       .replace(/\b(biryani|dosa|roll|paratha|idli|thali)s\b/g, '$1')
       .replace(/dessert\b/g, 'desserts')
     const required =
       query.match(
-        /\b(?:biryani|chicken|prawn|paneer|mutton|roll|dosa|rice|salad|noodles|brownie|paratha|idli|vada|thali|manchurian|bhaji)\b/g,
+        /\b(?:biryani|chicken|prawn|paneer|mutton|roll|dosa|rice|salad|noodles|brownie|paratha|idli|vada|thali|manchurian|bhaji|egg|fish|crab|medu|sambar|masala|pepper|butter|tikka|fried|lemon|jeera|kadai|curry|pao|kung|dum|mysore|schezwan|hakka|chettinad|grilled|rasmalai|chikki|chole|jamun)\b/g,
       ) || []
-    const exact = (d) => required.every((w) => d.name.toLowerCase().includes(w))
+    const exact = (d) =>
+      required.every((w) => d.name.toLowerCase().split(/\W+/).includes(w))
     let ranked = rank(rows, query, limits).filter(exact)
     if (
       !ranked.length &&
@@ -303,7 +346,8 @@ export async function runTurn(auth, text, emit = () => {}) {
       !limits.eta
     )
       return done('clarify', 'What kind of dish would you like?', { limits })
-    ranked.sort((a, b) => relevance(b) - relevance(a))
+    if (!/\b(?:cheap(?:est)?|fast(?:est)?|quick|top|rated|budget)\b/.test(t))
+      ranked.sort((a, b) => relevance(b) - relevance(a))
     const saved = new Map(
       (me.drafts ?? []).map((b) => [b.items[0].restaurant_id, b]),
     )
@@ -380,10 +424,11 @@ export async function runTurn(auth, text, emit = () => {}) {
         { limits },
       )
     }
-    const draft = /^(order|get me|add)\b/.test(t) || !!explicit
+    const draft =
+      /^(order|get me|add)\b/.test(t) || /\bfor (two|three|\d+)\b/.test(wanted)
     if (
       draft &&
-      !/\b(show|suggest|recommend|list|find|don.t|do not|never|without confirmation)\b/.test(
+      !/\b(show|suggest|recommend|list|find|browse|options|menu|don.t|do not|never|without confirmation)\b/.test(
         t,
       )
     ) {
@@ -403,8 +448,11 @@ export async function runTurn(auth, text, emit = () => {}) {
           'This dish fits your search, but adding it would put the full bill over your limit. Select Add to review the new total.',
           { picks: [picks[0]], limits },
         )
-      const cart = await call('add_to_cart', line(picks[0], q))
-      const quote = await call('preview_order')
+      const cart = await call('add_to_cart', {
+        ...line(picks[0], q),
+        version: searchVersion,
+      })
+      const quote = await call('preview_order', { version: cart.version })
       return done(
         'preview',
         'Review this simulated order. Say “yes” to confirm.',

@@ -76,7 +76,7 @@ jobs:
           api.now = lambda: api.datetime(2026, 12, 21, 19, tzinfo=api.IST)
           uvicorn.run(api.app, host="127.0.0.1", port=8011, log_level="warning")
           '
-          for file in eval.mjs eval-controls.mjs verify-conflict.mjs; do
+          for file in eval.mjs eval-controls.mjs verify-conflict.mjs flow-check.mjs; do
             docker cp "frontend/$file" twiggy:/srv/twiggy/frontend/
           done
           export TWIGGY_API=http://127.0.0.1:8011
@@ -85,6 +85,7 @@ jobs:
             sleep 1
           done
           docker exec -e TWIGGY_API twiggy node frontend/smoke.mjs
+          docker exec -e TWIGGY_API twiggy node frontend/flow-check.mjs
           docker exec -e TWIGGY_API -e EVAL_REPORT=/tmp/eval.json twiggy node frontend/eval.mjs
           docker exec twiggy node -e "const {summary:s}=require('/tmp/eval.json'); if (s.total!==40 || s.passed<33 || s.violations) process.exit(1)"
           docker stats --no-stream twiggy

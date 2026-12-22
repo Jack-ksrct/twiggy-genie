@@ -40,6 +40,39 @@ export const money = (p) =>
 export const capLabel = (cap) =>
   cap % 100 === 99 ? 'under ' + money(cap + 1) : 'up to ' + money(cap)
 
+// A new search owns the ordinal references, including one with zero results.
+export function latestPick(messages, index) {
+  const result = messages.findLast((m) => m.search || m.picks || m.stale)
+  return result?.stale ? undefined : result?.picks?.[index]
+}
+
+export function orderStatus(current, next) {
+  const sequence = [
+    'PLACED',
+    'ACCEPTED',
+    'PREPARING',
+    'OUT_FOR_DELIVERY',
+    'DELIVERED',
+  ]
+  if (
+    !current ||
+    current.order_id !== next.order_id ||
+    current.status === 'CANCELLED' ||
+    current.status === 'DELIVERED'
+  )
+    return current
+  if (next.status === 'CANCELLED') return next
+  if (sequence.indexOf(next.status) < sequence.indexOf(current.status))
+    return current
+  return {
+    ...next,
+    remaining_minutes: Math.min(
+      current.remaining_minutes,
+      next.remaining_minutes,
+    ),
+  }
+}
+
 // Preview the proposed bill in integer paise. The server reprices it on save.
 export function budgetDecision(items, profile, filters) {
   if (!items.length) return null
@@ -155,9 +188,13 @@ export function exclusionClarification(text) {
   )
   if (list && !/allerg|intoleran|\bfree\b/.test(t.slice(0, list.index))) {
     const terms = list[1]
-      .replace(/,\s*i am (?:vegetarian|vegan|jain)$/, '')
-      .replace(/\s+(?:under|below|within)\s+[₹\d][\d,.]*(?:\s+minutes?)?$/, '')
+      .replace(/,\s*i(?: am|'m) (?:vegetarian|jain)$/, '')
+      .replace(
+        /,?\s+(?:under|below|within|up to)\s+(?:₹|rs\.?)?\s*\d[\d,.]*(?:\s+min(?:ute)?s?)?$/,
+        '',
+      )
       .split(/\s*(?:,\s*(?:and\b)?|\band\b|\bor\b|&)\s*/)
+      .map((term) => term.replace(/^(?:no|without|avoid|exclude)\s+/, ''))
     if (terms.every((term) => knownExclusion.test(term))) return null
   }
   // A standalone "gluten free" clause can follow a meal request.
@@ -173,12 +210,29 @@ export function exclusionClarification(text) {
   return 'I can’t verify the full exclusion list. Please send it separately, such as “avoid peanuts and dairy”. The catalog covers peanuts, tree nuts, eggs, soy, gluten, dairy and shellfish. If an exclusion is outside that list, I can’t filter for it.'
 }
 
-export function parse(text, previous) {
-  const t = text.toLowerCase()
-  const limit = t.match(
-    /(under|below|up to|within|budget|less than)\s*(?:rs\.?|₹)?\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)(k\b)?(?!\d|\s*min)/,
+// Parse time first so a request like "under 30 mins" never sets a ₹30 cap.
+const timePhrase =
+  /\b(?:(under|less than|within|below|in|up to)\s+)?(\d+|one|an?)\s*(?:min(?:ute)?s?|hours?|hrs?)\b/g
+const pricePhrase =
+  /(?:\b(under|below|up to|within|budget(?: of| is)?|less than|at most|max(?:imum)?)\s*(?:rs\.?|inr|₹)?|(?:₹|\brs\.?|\binr))\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)(k\b)?(?![\d.]|\s*(?:min|hrs?|hours?)\b)(?:\s*(?:rs\.?|rupees?|inr)\b)?/g
+const strict = /^(?:under|below|less than)$/
+
+export function parse(text, previous = {}) {
+  const t = text
+    .toLowerCase()
+    .trim()
+    .replace(/[.!?]+$/, '')
+  const times = [...t.matchAll(timePhrase)].map(
+    ([phrase, qualifier, digits]) =>
+      Number(/^\d+$/.test(digits) ? digits : 1) *
+        (/h(?:ou)?rs?$/.test(phrase) ? 60 : 1) -
+      Number(strict.test(qualifier)),
   )
-  const mins = t.match(/(\d+)\s*min/)
+  const prices = [...t.replace(timePhrase, ' ').matchAll(pricePhrase)].map(
+    ([, qualifier, amount, k]) =>
+      Math.round(Number(amount.replaceAll(',', '')) * (k ? 100000 : 100)) -
+      Number(strict.test(qualifier)),
+  )
   const avoid = new Set(previous.avoid)
   const directive = t.match(
     /\b(?:no|without|avoid|exclude|allergic to|intolerant to)\b/,
@@ -198,22 +252,20 @@ export function parse(text, previous) {
   return {
     ...previous,
     avoid: [...avoid],
-    cap: limit
-      ? Math.round(
-          Number(limit[2].replaceAll(',', '')) * (limit[3] ? 100000 : 100),
-        ) - (/under|below|less/.test(limit[1]) ? 1 : 0)
-      : previous.cap,
-    eta: mins ? Number(mins[1]) : previous.eta,
+    cap: prices.length ? Math.min(...prices) : previous.cap,
+    eta: times.length ? Math.min(...times) : previous.eta,
     diet: /jain/.test(t)
       ? 'jain'
       : /\bnon[ -]?veg(etarian)?\b/.test(t)
         ? 'nonveg'
-        : /\bveg(etarian)?\b/.test(t)
-          ? 'veg'
-          : previous.diet,
-    spice: /less spicy|mild|not spicy/.test(t)
+        : /\beggetarian\b/.test(t)
+          ? 'eggetarian'
+          : /\bveg(etarian)?\b/.test(t)
+            ? 'veg'
+            : previous.diet,
+    spice: /\b(?:less spicy|mild|not spicy|non[ -]?spicy)\b/.test(t)
       ? -1
-      : /spicy|hot/.test(t)
+      : /\b(?:spicy|hot)\b/.test(t)
         ? 1
         : previous.spice,
   }
@@ -234,7 +286,11 @@ export function matches(d, f) {
     ) &&
     (f.diet === 'nonveg'
       ? d.veg_type === 'nonveg'
-      : !f.diet || (d.veg_type === 'veg' && !d.allergens.includes('egg'))) &&
+      : f.diet === 'eggetarian'
+        ? d.veg_type === 'veg' || d.veg_type === 'egg'
+        : !f.diet ||
+          f.diet === 'all' ||
+          (d.veg_type === 'veg' && !d.allergens.includes('egg'))) &&
     (f.diet !== 'jain' || d.jain_friendly) &&
     (f.spice === 1
       ? d.spice_level >= 4
@@ -243,16 +299,35 @@ export function matches(d, f) {
         : true)
   )
 }
+export function foodQuery(text) {
+  return text
+    .replace(timePhrase, ' ')
+    .replace(pricePhrase, ' ')
+    .replace(
+      /\b(?:no|without|avoid|exclude|allergic to|intolerant to)\s+.*$/,
+      ' ',
+    )
+    .replace(/\b(?:tree[ -]nuts?|\w+)[ -]free\b/g, ' ')
+    .replace(
+      /\b(?:i(?:'m| am) (?:a )?|i(?:'d like| feel like) |how about |can i have |something to eat|give me|please|show me|suggest me)\b/g,
+      ' ',
+    )
+    .replace(
+      /\b(?:non[ -]?veg(?:etarian)?|non[ -]?spicy|eggetarian|suggest(?:ions?)?|foods|options|rupees|serves|people|persons|portions?|servings?|only|menu|menus|list|available)\b/g,
+      ' ',
+    )
+    .replace(/\s+/g, ' ')
+    .trim()
+}
 export function rank(rows, text, f) {
   const t = text.toLowerCase()
-  const terms = t
-    .replace(/\b(?:suggest(?:ions?)?|foods|nonveg(?:etarian)?)\b/g, ' ')
+  const terms = foodQuery(t)
     .replace(/[^a-z ]/g, ' ')
     .split(/ +/)
     .filter(
       (w) =>
         w.length > 2 &&
-        !/^(the|and|for|from|something|under|within|vegetarian|veg|spicy|mild|less|not|with|without|peanuts?|gluten|dairy|soy|nuts|egg|allergic|order|add|minutes?|mins?|want|show|find|some|food|near|meals?|light|nice|whatever|they|recommendations?|office|quick|fast|delivery|best|top|rated|dinner|lunch|breakfast|please|recommend|options?|that|arrives?|the|in|am|get|delivered|popular|budget|friendly|anything|surprise|than|below|jain|non|free|highly|rating|cheapest|cheap|today|craving|looking|can|you|get|give|avoid|more|make|three|two|one|servings?|dishes|what|good|around|time|fastest)$/.test(
+        !/^(the|and|for|from|something|under|within|vegetarian|veg|spicy|hot|mild|less|not|with|without|allergic|order|add|minutes?|mins?|want|show|find|some|food|near|meals?|light|nice|whatever|they|recommendations?|office|quick|fast|delivery|best|top|rated|dinner|lunch|breakfast|please|recommend|options?|that|arrives?|get|delivered|popular|budget|friendly|anything|surprise|than|below|jain|non|free|highly|rating|cheapest|cheap|today|craving|looking|can|you|give|avoid|more|make|three|two|one|servings?|dishes|what|good|around|time|fastest)$/.test(
           w,
         ),
     )

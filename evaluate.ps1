@@ -21,6 +21,8 @@ try {
     if (!$check -or $api.HasExited) { throw "Evaluation API failed to start" }
     node frontend/smoke.mjs
     if ($LASTEXITCODE) { throw 'MCP smoke failed' }
+    node frontend/flow-check.mjs
+    if ($LASTEXITCODE) { throw 'Multi-turn regression failed' }
     node frontend/eval.mjs
     if ($LASTEXITCODE) { throw 'Eval execution failed' }
 } finally {

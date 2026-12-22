@@ -13,6 +13,7 @@ from datetime import datetime
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
+
 from backend import main as api
 from backend.commerce import DATA, IST, available
 
@@ -109,6 +110,103 @@ class GuardrailTests(unittest.TestCase):
 
     def state(self):
         return client.get("/api/me", headers=self.a).json()
+
+    def test_reject_stale_search_and_decline_without_discarding_a_new_bill(self):
+        old_version = self.state()["cart"]["version"]
+        old = self.quote()
+        newer = client.post("/api/preview", headers=self.a).json()
+        self.assertEqual(
+            client.put(
+                "/api/limits",
+                headers=self.a,
+                json={"version": old_version, "cap": 30000},
+            ).status_code,
+            409,
+        )
+        self.assertEqual(
+            client.post("/api/decline", headers=self.a, json=old).status_code, 409
+        )
+        latest = {"confirmation_id": newer["confirmation_id"]}
+        self.assertEqual(
+            client.post("/api/approve", headers=self.a, json=latest).status_code, 200
+        )
+        self.assertEqual(
+            client.post("/api/decline", headers=self.a, json=latest).status_code, 200
+        )
+        self.assertEqual(
+            client.post("/api/orders", headers=self.a, json=latest).status_code, 409
+        )
+
+    def test_clear_search_preserves_cart_diet_exclusions_and_saved_budget(self):
+        self.a = login(diet="all", budget=5000)
+        self.quote()
+        filters = dict(diet="veg", avoid=["peanut"], spice=1, eta=10, cap=29999)
+        client.put("/api/limits", headers=self.a, json=filters).raise_for_status()
+        before = self.state()
+        self.assertIn("BUDGET_EXCEEDED", before["cart"]["conflicts"])
+        version = before["cart"]["version"]
+
+        def clear(v):
+            return client.post("/api/limits/clear", headers=self.a, json={"version": v})
+
+        self.assertEqual(clear(version - 1).status_code, 409)
+        after = clear(version).json()
+        self.assertEqual(after["limits"], {"diet": "veg", "avoid": ["peanut"]})
+        self.assertEqual(after["profile"]["budget"], 5000)
+        self.assertEqual(before["cart"]["items"], after["cart"]["items"])
+        self.assertFalse(after["cart"]["conflicts"])
+        self.assertEqual(clear(version).status_code, 409)
+
+    def test_contradictory_diets_require_explicit_preferences(self):
+        for base, first, second in [
+            ("nonveg", "nonveg", "veg"),
+            ("veg", "veg", "nonveg"),
+            ("all", "nonveg", "jain"),
+            ("all", "veg", "nonveg"),
+        ]:
+            self.a = login(diet=base)
+            client.put(
+                "/api/limits", headers=self.a, json={"diet": first}
+            ).raise_for_status()
+            before = self.state()
+            denied = client.put(
+                "/api/limits",
+                headers=self.a,
+                json={"diet": second, "version": before["cart"]["version"]},
+            )
+            self.assertEqual(denied.status_code, 409)
+            self.assertEqual(self.state(), before)
+
+    def test_delivery_address_cannot_be_only_spaces(self):
+        original = self.state()
+        response = client.put(
+            "/api/profile",
+            headers=self.a,
+            json=dict(original["profile"], address="   "),
+        )
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(original, self.state())
+
+    def test_cancel_is_idempotent_and_other_order_stays_active(self):
+        def place():
+            approval = self.quote()
+            client.post(
+                "/api/approve", headers=self.a, json=approval
+            ).raise_for_status()
+            return client.post("/api/orders", headers=self.a, json=approval).json()[
+                "order_id"
+            ]
+
+        first = place()
+        second = place()
+        for _ in range(2):
+            response = client.post("/api/orders/" + first + "/cancel", headers=self.a)
+            self.assertEqual(response.json()["status"], "CANCELLED")
+        statuses = {
+            order["order_id"]: order["status"] for order in self.state()["orders"]
+        }
+        self.assertEqual(statuses[first], "CANCELLED")
+        self.assertIn(statuses[second], ["PLACED", "ACCEPTED"])
 
     def test_chennai_nonveg_filters_both_menu_and_cart(self):
         self.a = login(city="Chennai", diet="nonveg", budget=5000)

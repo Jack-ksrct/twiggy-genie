@@ -38,6 +38,8 @@ import {
   openSession,
   rank,
   matches,
+  latestPick,
+  orderStatus,
 } from './agent.mjs'
 
 const prompts = [
@@ -458,7 +460,7 @@ export default function Page() {
   const [modal, setModal] = useState(false),
     [drawer, setDrawer] = useState(false),
     [quote, setQuote] = useState(null)
-  const [order, setOrder] = useState(null),
+  const [orders, setOrders] = useState([]),
     [trace, setTrace] = useState(''),
     [filters, setFilters] = useState({})
   const scroll = useRef(),
@@ -477,26 +479,49 @@ export default function Page() {
       const message = e.message
       if (/STALE_CART|SWITCH_REQUIRED|ONE_RESTAURANT_ONLY/.test(message)) {
         setModal(false)
-        sync(await call('me'))
+        retirePicks()
+        const refreshed = await call('me').catch(() => null)
+        if (!refreshed)
+          return say(
+            'I couldn’t refresh your cart. Reload before making another change.',
+          )
+        sync(refreshed)
         return say(
           'Your cart changed in another tab. I refreshed it. Please review it before trying again.',
         )
       }
+      if (
+        /PREVIEW_REQUIRED|BILL_CHANGED|UNAVAILABLE|RESTRICTED|TOO_LATE_TO_CANCEL|QUANTITY_LIMIT|Interrupted|interrupted|ETA_EXCEEDED|BUDGET_EXCEEDED/.test(
+          message,
+        )
+      ) {
+        setQuote(null)
+        const fresh = await call('me').catch(() => null)
+        if (fresh) {
+          sync(fresh)
+          setOrders((list) =>
+            list.map(
+              (o) => fresh.orders.find((x) => x.order_id === o.order_id) ?? o,
+            ),
+          )
+        }
+      }
       say(
-        /QUANTITY_LIMIT/.test(message)
-          ? 'Choose between 1 and 99 servings.'
-          : /ETA_EXCEEDED/.test(message)
-            ? 'That would arrive later than your time limit. Try a faster dish or edit preferences.'
-            : /BUDGET/.test(message)
-              ? 'That would go over your budget. Try fewer servings or a cheaper dish.'
-              : /401|Unauthorized|expired token/.test(message)
-                ? 'Your session expired. Start a new chat to reconnect.'
-                : /PREVIEW_REQUIRED|BILL_CHANGED/.test(message)
-                  ? 'That bill expired or changed. Please review the cart again.'
-                  : /UNAVAILABLE|RESTRICTED/.test(message)
-                    ? 'That dish is no longer available for your preferences.'
-                    : 'I couldn’t complete that request. Please try again.',
-        /BUDGET/.test(message) ? {} : { tools: message.slice(0, 150) },
+        /TOO_LATE_TO_CANCEL/.test(message)
+          ? 'The kitchen has started preparing this order. It can no longer be cancelled.'
+          : /QUANTITY_LIMIT/.test(message)
+            ? 'Choose between 1 and 99 servings.'
+            : /ETA_EXCEEDED/.test(message)
+              ? 'That would arrive later than your time limit. Try a faster dish or edit preferences.'
+              : /BUDGET/.test(message)
+                ? 'That would go over your budget. Try fewer servings or a cheaper dish.'
+                : /401|Unauthorized|expired token/.test(message)
+                  ? 'Your session expired. Start a new chat to reconnect.'
+                  : /PREVIEW_REQUIRED|BILL_CHANGED/.test(message)
+                    ? 'That bill expired or changed. Please review the cart again.'
+                    : /UNAVAILABLE|RESTRICTED/.test(message)
+                      ? 'That dish is no longer available for your preferences.'
+                      : 'I couldn’t complete that request. Please try again.',
       )
       setDrawer(false)
     } finally {
@@ -508,6 +533,25 @@ export default function Page() {
   const [email, setEmail] = useState(null),
     [account, setAccount] = useState(false),
     [history, setHistory] = useState([])
+  function retirePicks() {
+    setMessages((list) =>
+      list.map((m) => (m.picks ? { ...m, picks: undefined, stale: true } : m)),
+    )
+  }
+  function updateOrder(next) {
+    setOrders((list) =>
+      list.some((o) => o.order_id === next.order_id)
+        ? list.map((o) => orderStatus(o, next))
+        : [next, ...list],
+    )
+  }
+  async function clearSearch() {
+    sync(await call('clearSearch', { version: cart.version }))
+    retirePicks()
+    say(
+      'Cleared the search price, time and spice filters. I kept your cart, diet, exclusions and saved maximum.',
+    )
+  }
   function sync(me) {
     setProfile(me.profile)
     setCart(me.cart)
@@ -520,9 +564,8 @@ export default function Page() {
     setEmail(me.email)
     setSessionTag(me.sessionTag)
     setHistory(me.orders)
-    setOrder(
-      me.orders.find((o) => !['CANCELLED', 'DELIVERED'].includes(o.status)) ||
-        null,
+    setOrders(
+      me.orders.filter((o) => !['CANCELLED', 'DELIVERED'].includes(o.status)),
     )
     setQuote(null)
     setMessages([])
@@ -560,11 +603,7 @@ export default function Page() {
       if (result.incompatible) return warn(result.incompatible)
       sync(result)
       setModal(false)
-      setMessages((messages) =>
-        messages.map((m) =>
-          m.picks ? { ...m, picks: undefined, stale: true } : m,
-        ),
-      )
+      retirePicks()
       say(
         'Preferences saved. I’ll use your new settings for this chat.' +
           (remove.length ? ' I removed the listed dishes.' : '') +
@@ -651,23 +690,41 @@ export default function Page() {
   useEffect(() => {
     if (scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight
   }, [messages, busy, trace])
+  const activeIds = orders
+    .filter((o) => !['DELIVERED', 'CANCELLED'].includes(o.status))
+    .map((o) => o.order_id)
+    .join(',')
   useEffect(() => {
-    if (!order || ['DELIVERED', 'CANCELLED'].includes(order.status)) return
-    const id = setInterval(
-      () =>
-        call('track_order', { order_id: order.order_id })
-          .then((o) =>
-            setOrder((old) =>
-              old?.order_id === o.order_id && !old.cancelled ? o : old,
-            ),
+    if (!activeIds) return
+    let stopped = false,
+      timer
+    const poll = async () => {
+      try {
+        const rows = activeIds.includes(',')
+          ? (await call('me')).orders
+          : [await call('track_order', { order_id: activeIds })]
+        if (!stopped)
+          setOrders((list) =>
+            list.map((o) => {
+              const fresh = rows.find((row) => row.order_id === o.order_id)
+              return fresh ? orderStatus(o, fresh) : o
+            }),
           )
-          .catch(() => {}),
-      5000,
-    )
-    return () => clearInterval(id)
-  }, [sessionTag, order?.order_id, order?.status])
+      } catch {
+      } finally {
+        if (!stopped) timer = setTimeout(poll, 5000)
+      }
+    }
+    timer = setTimeout(poll, 5000)
+    return () => {
+      stopped = true
+      clearTimeout(timer)
+    }
+  }, [sessionTag, activeIds])
   function check(items, f = filters) {
-    if (items.some((d) => !matches(d, f))) throw Error('RESTRICTED')
+    // Spice describes the next suggestion. It doesn't invalidate earlier picks.
+    if (items.some((d) => !matches(d, { ...f, spice: undefined })))
+      throw Error('RESTRICTED')
   }
   async function change(d, q, add = false) {
     if (q > 99) throw Error('QUANTITY_LIMIT')
@@ -690,7 +747,10 @@ export default function Page() {
     return withBudget(reducing ? [] : items, async (approved) => {
       const useMcp = add && !approved
       const c = useMcp
-        ? await call('add_to_cart', line(d, d.servings ?? 1))
+        ? await call('add_to_cart', {
+            ...line(d, d.servings ?? 1),
+            version: cart.version,
+          })
         : await saveLines(items, approved)
       setQuote(null)
       setCart(c)
@@ -710,17 +770,20 @@ export default function Page() {
   }
   async function review() {
     setDrawer(false)
+    setQuote(null)
     if (!cart.items.length)
       return say('Your cart is empty. What would you like to eat?')
     check(cart.items)
     return withBudget(cart.items, async (approved) => {
+      let version = cart.version
       if (approved) {
         const c = await saveLines(cart.items, approved)
+        version = c.version
         setFilters(c.limits)
         setCart(c)
         setQuote(null)
       }
-      const q = await call('preview_order')
+      const q = await call('preview_order', { version })
       if (q.receipt.estimated_minutes > filters.eta)
         return say(
           'This would arrive later than you asked. Try a quicker dish.',
@@ -749,7 +812,9 @@ export default function Page() {
         },
       )
     }
-    setOrder(result)
+    setQuote(null)
+    retirePicks()
+    updateOrder(result)
     sync(await call('me'))
     say('Your demo order is in. I’ll keep you posted here.', {
       tools: 'place_order',
@@ -799,7 +864,7 @@ export default function Page() {
       return withBudget(updated, async (approved) => {
         const c = await saveLines(updated, approved)
         setCart(c)
-        setFilters({ ...c.limits, spice: undefined })
+        setFilters(c.limits)
         return say(
           'Swapped ' +
             swap.name +
@@ -834,16 +899,39 @@ export default function Page() {
         )
       )
         return setModal(true)
-      if (quote) await call('decline')
+      if (quote)
+        await call('decline', { confirmation_id: quote.confirmation_id })
       setQuote(null)
       const clarification = exclusionClarification(text)
-      if (clarification) return say(clarification)
+      if (clarification) {
+        retirePicks()
+        return say(clarification, { search: true })
+      }
+      if (/^(?:clear|reset|remove) (?:my |the )?(?:search )?filters?$/.test(t))
+        return clearSearch()
       if (/^(no|stop|cancel)$/.test(t))
         return say('Okay, I won’t place an order.')
-      if (/^(track|track order|where is my order)$/.test(t) && order) {
-        const result = await call('track_order', { order_id: order.order_id })
-        setOrder(result)
-        return say(orderLabels[result.status], { tools: 'track_order' })
+      if (/^cancel (?:my |the )?order$/.test(t)) {
+        return say(
+          orders.some((o) => ['PLACED', 'ACCEPTED'].includes(o.status))
+            ? 'Choose Cancel order next to the restaurant below. I haven’t cancelled anything yet.'
+            : 'There’s no order that can be cancelled right now.',
+        )
+      }
+      if (
+        /^(track|track (?:my )?orders?|where (?:is|are) my orders?)$/.test(t)
+      ) {
+        const latest = (await call('me')).orders
+        if (!latest.length) return say('You haven’t placed an order yet.')
+        const active = latest.filter(
+          (o) => !['DELIVERED', 'CANCELLED'].includes(o.status),
+        )
+        setOrders(active.length ? active : latest.slice(0, 1))
+        return say(
+          active.length
+            ? 'Here are your active orders.'
+            : 'Here’s your latest order.',
+        )
       }
       if (/^(checkout|review|preview|review order|preview order)$/.test(t))
         return review()
@@ -890,7 +978,7 @@ export default function Page() {
         const index =
           ({ first: 1, second: 2, third: 3, fourth: 4 }[choice[1]] ||
             Number(choice[1])) - 1
-        const d = messages.findLast((m) => m.picks && !m.stale)?.picks[index]
+        const d = latestPick(messages, index)
         if (!d) return say('Which meal would you like me to look up?')
         return change(
           d,
@@ -900,7 +988,7 @@ export default function Page() {
         )
       }
       let response
-      await api(sessionTag, 'turn', { text }, (row) => {
+      await api(sessionTag, 'turn', { text, version: cart.version }, (row) => {
         if (row.error) throw Error(row.error)
         if (row.reply)
           setTrace((old) =>
@@ -925,8 +1013,15 @@ export default function Page() {
         trace: steps,
         order: tracked,
       } = response
-      if (limits || updated) sync(await call('me'))
-      if (tracked) setOrder(tracked)
+      if (limits || updated) {
+        const fresh = await call('me')
+        if (fresh.cart.version !== (updated?.version ?? cart.version + 1))
+          throw Error('STALE_CART')
+        sync(fresh)
+      }
+      if (tracked) updateOrder(tracked)
+      const search = !['view', 'track', 'edit'].includes(kind)
+      if (search) retirePicks()
       if (bill) setQuote(bill)
       const tools = [
         ...(plan ? [plan.fallback ? 'Menu' : 'Qwen 2.5'] : []),
@@ -939,6 +1034,7 @@ export default function Page() {
         ),
       ].join(' → ')
       say(message, {
+        search,
         picks,
         followUp,
         bill: bill?.receipt || (kind === 'view' ? updated : null),
@@ -1032,13 +1128,28 @@ export default function Page() {
             {cityButton}
             {preferences}
           </div>
-          {filters.cap != null && (
+          {(filters.cap != null || filters.eta || filters.spice) && (
             <div className="searchBudget">
-              <IndianRupee size={14} /> Suggestions {capLabel(filters.cap)}
+              <span>
+                {[
+                  filters.cap != null && 'Suggestions ' + capLabel(filters.cap),
+                  filters.eta && 'Within ' + filters.eta + ' min',
+                  filters.spice && (filters.spice === 1 ? 'Spicy' : 'Mild'),
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </span>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => run(clearSearch)}
+              >
+                Clear filters
+              </button>
             </div>
           )}
           <div className="history" aria-live="polite" ref={scroll}>
-            {!messages.length && !order ? (
+            {!messages.length && !orders.length ? (
               <div className="welcome">
                 <Genie size={128} />
                 <h1>
@@ -1098,9 +1209,7 @@ export default function Page() {
                           </div>
                         )}
                         {m.stale && (
-                          <small>
-                            Earlier suggestions · Preferences changed
-                          </small>
+                          <small>Earlier suggestions · Search updated</small>
                         )}
                         {m.picks?.map((d) => (
                           <div className="dish" key={d.id}>
@@ -1177,17 +1286,27 @@ export default function Page() {
                     review={() => run(review)}
                   />
                 )}
-                {order && (
-                  <div className="tracking">
-                    <strong>{orderLabels[order.status]}</strong>
+                {orders.map((order) => (
+                  <div className="tracking" key={order.order_id}>
+                    <strong>
+                      {order.receipt.restaurant_name} ·{' '}
+                      {orderLabels[order.status]}
+                    </strong>
                     {order.remaining_minutes > 0 &&
                       ' · ~' + order.remaining_minutes + ' min'}{' '}
                     · {money(order.receipt.total_paise)}
                     {['PLACED', 'ACCEPTED'].includes(order.status) && (
                       <button
+                        disabled={busy}
+                        aria-label={
+                          'Cancel order from ' +
+                          order.receipt.restaurant_name +
+                          ' for ' +
+                          money(order.receipt.total_paise)
+                        }
                         onClick={() =>
                           run(async () =>
-                            setOrder(
+                            updateOrder(
                               await call('cancel_order', {
                                 order_id: order.order_id,
                               }),
@@ -1199,7 +1318,7 @@ export default function Page() {
                       </button>
                     )}
                   </div>
-                )}
+                ))}
               </div>
             )}
           </div>

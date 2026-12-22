@@ -175,12 +175,19 @@ aside {
 .searchBudget {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 6px;
   padding: 8px 20px;
   color: var(--leaf);
   background: #eef5eb;
   font-size: 13px;
   font-weight: 600;
+}
+.searchBudget button {
+  color: var(--leaf);
+  text-decoration: underline;
+  white-space: nowrap;
+  padding: 4px;
 }
 .budgetPrompt h2 {
   margin: 0;
