@@ -1,5 +1,7 @@
 # Twiggy static source review
 
+**Follow-up verification.** The [current security report](SECURITY.md) records the regression tests and remaining release checks. Revision `f03f3ff` verifies pre-existing catalog files against the original archive. Revision `bfcc72c` restricts the Windows database files, updates the installer, pins the build inputs and enforces wheel hashes. The original findings below describe the earlier checkout.
+
 Reviewed Git revision `60d843f48cfd12fb06f1b7058b76c45dff286e9e` for the existing Twiggy scan. Scope covers the gateway and browser session boundary, commerce, MCP authorization, persistence and dependency controls. Evidence comes from tracked source and lockfiles. No application execution, exploit or proof-of-concept validation was performed. Live hosting, catalog data quality and external advisory status were outside this source review.
 
 ## Fixes and regression results

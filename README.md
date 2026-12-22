@@ -24,12 +24,16 @@ Stop the launcher with Ctrl+C. PostgreSQL stays on loopback port 55432. Stop it 
 & runtime/deps/node_modules/@embedded-postgres/windows-x64/native/bin/pg_ctl.exe stop -D runtime/private/cluster
 ```
 
+Use the same Windows account for setup and subsequent starts. Startup restricts the local database directory and its secrets to the owning account, SYSTEM and administrators. Use a private project directory on a machine you trust. Windows and Linux setup verify the installer and package hashes for Python 3.12.
+
 ## Walkthrough
 
 1. Continue as a temporary guest, or choose **Sign in → Create an account**. Set delivery address, coordinates, diet, excluded allergens and maximum bill. The address is a label. ETA uses the coordinates, initially the city centre.
 2. Try “Show me spicy vegetarian food under ₹300” or “Mujhe kuch teekha 300 ke andar dikhao”. Choose a card or type “add the first one”. Then try “make it two”. On an over-budget edit the original quantity stays in place.
 3. Use **Review order** and inspect the destination, prices, delivery, tax and ETA. Say “yes” to approve the exact bill within 180 seconds. Above ₹2,000 a second acknowledgement is required. Watch status advance or cancel before preparation.
-4. Account history persists across sessions. Saving preferences or starting a new chat clears the active cart and request limits. The chat transcript itself is ephemeral.
+4. To change diet, budget, allergens or address mid-chat, use **Edit preferences** above the conversation. On narrow screens tap the diet and price control. You can also type “change my food preferences”. The form includes diet and exclusions from the chat. Saving replaces search filters and keeps the conversation and compatible items. Review the list before agreeing to remove any incompatible dishes.
+5. Ask “show me another restaurant” or name one. Add a dish and select **Save and switch** to keep the first selection. Open **Saved for later → Switch** to return. Each restaurant has a separate bill, budget check, delivery fee and confirmation. The maximum applies to each order individually. Only the active restaurant can check out.
+6. Starting a new chat clears the active cart, saved selections and search limits after a prompt when there are items. Reloading keeps the selections and saved profile in the same session. The chat transcript is temporary. Registered account history persists across sessions.
 
 The catalog follows real IST hours. No matches may be available overnight. Prices use a provisional ₹20 delivery fee and 5% subtotal tax. Exclusions are based on catalog tags and ingredient clues. This dataset cannot verify real-world ingredients or cross-contact.
 
@@ -69,20 +73,20 @@ The evaluation starts its own server on port 8011 with a fixed restaurant clock 
 
 | Local run | Result |
 |---|---:|
-| Backend tests | 31/31 |
-| Gateway, session and input checks | 13/13 |
+| Backend tests | 37/37 |
+| Gateway, session and input checks | 17/17 |
 | Original task success | 33/40 (82.5%) |
 | Remaining requests with catalog conflicts verified separately | 7/7 |
 | Simulated checkouts after explicit changes | 7/7 |
 | Detected constraint violations | 0 |
 | Mean MCP calls per intent | 9.15 |
-| Mean latency | 1,531.17 ms |
+| Mean latency | 1,843.80 ms |
 | Local model calls | 34 |
 | External inference cost | $0 |
 
 [Per-intent results](eval-results.json) include all failures, tool names, model plans and elapsed times. Mean calls exclude the deliberate negative checkout probe and REST calls. Latency includes account setup and verification. Cost excludes hardware and electricity. Six ambiguous turns used deterministic clarification. Follow-up simulations and two additional controls are excluded from the original task score, call counts and timing.
 
-The [Linux container run](https://github.com/Jack-ksrct/twiggy-genie/actions/runs/50974486114) passed all 31 backend tests and 13 gateway, session and input checks. It reproduced the 33 original passes, seven verified conflicts, seven simulated follow-up checkouts and zero detected violations. With Qwen on one CPU and a 2 GiB memory limit, mean latency was 5,822.23 ms per original intent. This is a single-user test.
+The [Linux container run](https://github.com/Jack-ksrct/twiggy-genie/actions/runs/51116479477) for `bfcc72c` passed all 37 backend tests and 17 gateway, session and input checks. It reproduced the 33 original passes, seven verified conflicts, seven simulated follow-up checkouts and zero detected violations. With Qwen on one CPU and a 2 GiB memory limit, mean latency was 5,860.18 ms per original intent. This is a single-user test.
 
 ### What happened in the other seven cases
 
