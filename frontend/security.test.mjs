@@ -1,14 +1,22 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { parse } from './app/agent.mjs'
 
 // Keep this suite entirely on the local gateway. No external hosts or real accounts.
 const origin = 'http://127.0.0.1:8080'
+// In the image, simulate the Origin sent by the TLS-terminating host.
+const secure = process.env.COOKIE_SECURE === '1'
+const browserOrigin = secure ? 'https://127.0.0.1:8080' : origin
 
 function send(body, headers = {}) {
   return fetch(origin + '/api/genie', {
     method: 'POST',
     redirect: 'error',
-    headers: { origin, 'content-type': 'application/json', ...headers },
+    headers: {
+      origin: browserOrigin,
+      'content-type': 'application/json',
+      ...headers,
+    },
     body: JSON.stringify(body),
   })
 }
@@ -19,6 +27,11 @@ test('the application page is private and cannot be framed', async () => {
   assert.equal(res.headers.get('x-content-type-options'), 'nosniff')
   assert.equal(res.headers.get('referrer-policy'), 'no-referrer')
   assert.equal(res.headers.get('x-frame-options'), 'DENY')
+  if (secure)
+    assert.match(
+      res.headers.get('strict-transport-security'),
+      /max-age=31536000/,
+    )
   assert.match(res.headers.get('cache-control'), /no-store/)
   assert.match(
     res.headers.get('content-security-policy'),
@@ -56,6 +69,16 @@ test('the web API requires same-origin JSON requests', async () => {
   ]) {
     assert.equal((await send(body, headers)).status, 403)
   }
+  assert.equal(
+    (
+      await fetch(origin + '/api/genie', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+    ).status,
+    403,
+  )
 })
 
 test('unexpected input has a small, generic error response', async () => {
@@ -80,11 +103,86 @@ test('a guest session remains server-managed and is revoked at logout', async ()
     args: { city: 'Pune', diet: 'veg' },
   })
   assert.equal(response.status, 200)
-  assert.equal((await response.json()).token, undefined)
+  const account = await response.json()
+  assert.equal(account.token, undefined)
+  assert.ok(account.sessionTag)
   const issued = response.headers.get('set-cookie')
   assert.ok(issued.includes('HttpOnly') && /samesite=strict/i.test(issued))
-  const auth = { cookie: issued.split(';')[0] }
+  if (secure) {
+    assert.match(issued, /^__Host-twiggy_session=/)
+    assert.match(issued, /;\s*Secure/i)
+    assert.doesNotMatch(issued, /Domain=/i)
+  }
+  const auth = {
+    cookie: issued.split(';')[0],
+    'x-twiggy-session': account.sessionTag,
+  }
   assert.equal((await send({ name: 'me' }, auth)).status, 200)
   assert.equal((await send({ name: 'logout' }, auth)).status, 200)
   assert.equal((await send({ name: 'me' }, auth)).status, 401)
+})
+
+test('web changes need the matching tab and the private guest route stays private', async () => {
+  assert.equal((await fetch(origin + '/api/guest')).status, 404)
+  const res = await send({
+    name: 'guest',
+    args: { city: 'Delhi', diet: 'veg' },
+  })
+  const cookie = res.headers.get('set-cookie').split(';')[0]
+  const { sessionTag } = await res.json()
+  const auth = { cookie, 'x-twiggy-session': sessionTag }
+  assert.equal((await send({ name: 'logout' }, { cookie })).status, 409)
+  const stale = await send(
+    { name: 'profile', args: { city: 'Pune', diet: 'nonveg' } },
+    { cookie, 'x-twiggy-session': 'stale' },
+  )
+  assert.equal(stale.status, 409)
+  assert.equal(stale.headers.has('set-cookie'), false)
+  assert.equal(
+    (await (await send({ name: 'me' }, auth)).json()).profile.city,
+    'Delhi',
+  )
+  assert.equal((await send({ name: 'logout' }, auth)).status, 200)
+})
+
+test('foreign browser origins are denied on both public MCP routes', async () => {
+  for (const path of ['/api/eval/token', '/mcp']) {
+    const res = await fetch(origin + path, {
+      method: 'POST',
+      headers: { origin: 'https://example.test' },
+    })
+    assert.equal(res.status, 403)
+    assert.match(res.headers.get('cache-control'), /no-store/)
+  }
+})
+
+test('a streamed body is checked before being sent upstream', async () => {
+  const body = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new Uint8Array(32768))
+      controller.enqueue(new Uint8Array(32769))
+      controller.close()
+    },
+  })
+  const res = await fetch(origin + '/api/genie', {
+    method: 'POST',
+    headers: { origin: browserOrigin, 'content-type': 'application/json' },
+    body,
+    duplex: 'half',
+  })
+  assert.equal(res.status, 413)
+})
+
+test('request parsing keeps nut exclusions, decimal budgets and time separate', () => {
+  assert.deepEqual(parse('paneer, no nuts', {}).avoid.sort(), [
+    'peanut',
+    'tree_nut',
+  ])
+  assert.deepEqual(parse('no tree nuts', {}).avoid, ['tree_nut'])
+  assert.deepEqual(parse('without milk', { avoid: ['peanut'] }).avoid, [
+    'peanut',
+    'dairy',
+  ])
+  assert.equal(parse('under ₹2,000.50', {}).cap, 200049)
+  assert.equal(parse('within 30 minutes', { cap: 29999 }).cap, 29999)
 })

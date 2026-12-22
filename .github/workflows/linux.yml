@@ -39,7 +39,7 @@ jobs:
       - name: Run the image and verify its non-root runtime
         run: |
           docker run -d --name twiggy --network twiggy-ci -p 127.0.0.1:8080:8080 \
-            -e DATABASE_URL -e COOKIE_SECURE=0 --memory=2g --memory-swap=2g --cpus=1 twiggy:ci
+            -e DATABASE_URL -e PUBLIC_ORIGIN=https://127.0.0.1:8080 --memory=2g --memory-swap=2g --cpus=1 twiggy:ci
           test "$(docker exec twiggy id -u)" != 0
           for attempt in {1..90}; do
             if docker logs twiggy 2>&1 | grep -q 'Qwen ready' && curl -fsS http://127.0.0.1:8080/ -o /dev/null; then exit 0; fi

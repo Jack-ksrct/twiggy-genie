@@ -1,14 +1,24 @@
 import { NextResponse } from 'next/server'
+import { createHash } from 'node:crypto'
 import { connect, rest } from './client.mjs'
 import { runTurn, invoke } from './planner.mjs'
 
-const cookie = 'twiggy_session'
+const secure = process.env.COOKIE_SECURE === '1'
+const cookie = secure ? '__Host-twiggy_session' : 'twiggy_session'
+// Bind each tab to its current cookie without giving JavaScript a bearer token.
+const sessionTag = (value) =>
+  createHash('sha256')
+    .update('twiggy-tab:' + value)
+    .digest('base64url')
 const options = {
   httpOnly: true,
   sameSite: 'strict',
-  secure: process.env.COOKIE_SECURE === '1',
+  secure,
   path: '/',
   maxAge: 43200,
+}
+function clearCookie(response) {
+  response.cookies.set(cookie, '', { ...options, maxAge: 0 })
 }
 export async function POST(request) {
   const origin = request.headers.get('origin')
@@ -18,7 +28,7 @@ export async function POST(request) {
     request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !==
       'application/json' ||
     request.headers.get('sec-fetch-site') === 'cross-site' ||
-    (origin && origin !== expected)
+    origin !== expected
   )
     return Response.json({ error: 'Forbidden' }, { status: 403 })
   const body = await request.json().catch(() => null)
@@ -31,27 +41,38 @@ export async function POST(request) {
     return Response.json({ error: 'Invalid request' }, { status: 400 })
   const { name, args = {} } = body
   const token = request.cookies.get(cookie)?.value
+  const tag = request.headers.get('x-twiggy-session')
+  if (
+    (token && (name !== 'me' || tag) && tag !== sessionTag(token)) ||
+    (!token && tag)
+  ) {
+    return Response.json({ error: 'SESSION_CHANGED' }, { status: 409 })
+  }
   const auth = token ? 'Bearer ' + token : ''
   let client
   try {
     if (['signup', 'login', 'guest'].includes(name)) {
-      const path = name === 'guest' ? 'eval/token' : name
-      const data = await rest('/api/' + path, 'POST', args, '')
+      const data = await rest('/api/' + name, 'POST', args, '')
       const me = await rest('/api/me', 'GET', undefined, 'Bearer ' + data.token)
       if (token) await rest('/api/logout', 'POST', {}, auth)
-      const response = NextResponse.json(me)
+      const response = NextResponse.json({
+        ...me,
+        sessionTag: sessionTag(data.token),
+      })
       response.cookies.set(cookie, data.token, options)
       return response
     }
     if (name === 'logout') {
       if (token) await rest('/api/logout', 'POST', {}, auth)
       const response = NextResponse.json({ ok: true })
-      response.cookies.delete(cookie)
+      clearCookie(response)
       return response
     }
     if (!token) return Response.json({ error: 'Unauthorized' }, { status: 401 })
-    if (name === 'me')
-      return Response.json(await rest('/api/me', 'GET', undefined, auth))
+    if (name === 'me') {
+      const me = await rest('/api/me', 'GET', undefined, auth)
+      return Response.json({ ...me, sessionTag: sessionTag(token) })
+    }
     if (name === 'profile')
       return Response.json(await rest('/api/profile', 'PUT', args, auth))
     if (name === 'decline')
@@ -144,7 +165,7 @@ export async function POST(request) {
         },
         { status: 401 },
       )
-      if (!signingIn) response.cookies.delete(cookie)
+      if (!signingIn) clearCookie(response)
       return response
     }
     if (error.status === 429)

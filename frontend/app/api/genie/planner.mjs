@@ -106,6 +106,12 @@ export async function runTurn(auth, text, emit = () => {}) {
       })
       return done('track', order.status.replaceAll('_', ' '), { order })
     }
+    if (/allerg|intoleran/.test(t) && parse(t, {}).avoid.length === 0) {
+      return done(
+        'refuse',
+        'I can’t verify that exclusion in this catalog. I won’t add anything. Which listed allergen should I filter for?',
+      )
+    }
     const f = parse(t, me.limits)
     const limits = await rest('/api/limits', 'PUT', f, auth)
     const allergies = new Set([...me.profile.allergens, ...limits.avoid])

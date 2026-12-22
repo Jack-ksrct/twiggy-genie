@@ -34,7 +34,7 @@ for (const { id, profile, text, expect: e } of intents) {
     message
   try {
     const auth =
-      'Bearer ' + (await rest('/api/eval/token', 'POST', profile, '')).token
+      'Bearer ' + (await rest('/api/guest', 'POST', profile, '')).token
     const r = await runTurn(auth, text)
     ;({ trace, kind, plan, message } = r)
     const me = await rest('/api/me', 'GET', undefined, auth)

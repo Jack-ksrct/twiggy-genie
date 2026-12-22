@@ -26,13 +26,36 @@ export const line = (d, q) => ({
   quantity: q,
 })
 
-export async function api(token, name, args, onRow) {
+export async function api(sessionTag, name, args, onRow) {
   const response = await fetch('/api/genie', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(sessionTag ? { 'x-twiggy-session': sessionTag } : {}),
+    },
     body: JSON.stringify({ name, args }),
   })
-  if (!response.ok) throw Error((await response.json()).error)
+  if (!response.ok) {
+    const error = (await response.json().catch(() => null))?.error
+    if (
+      sessionTag &&
+      (error === 'SESSION_CHANGED' ||
+        (response.status === 401 && name !== 'login'))
+    )
+      window.location.reload()
+    throw Error(
+      error ||
+        (response.status === 429
+          ? 'Please wait a minute before retrying.'
+          : 'Request failed'),
+    )
+  }
+  if (['login', 'signup', 'logout'].includes(name)) {
+    // Other tabs can refresh stale account views. Never store credentials.
+    try {
+      localStorage.setItem('twiggy-account-change', String(Date.now()))
+    } catch {}
+  }
   if (!onRow) return response.json()
   let buffer = ''
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
@@ -48,27 +71,40 @@ export async function api(token, name, args, onRow) {
 export function parse(text, previous) {
   const t = text.toLowerCase()
   const limit = t.match(
-    /(under|below|up to|within|budget|less than)\s*(?:rs\.?|₹)?\s*(\d+)(?!\d|\s*min)/,
+    /(under|below|up to|within|budget|less than)\s*(?:rs\.?|₹)?\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)(?!\d|\s*min)/,
   )
   const mins = t.match(/(\d+)\s*min/)
   const exclusions = {
-    peanut: /peanut|groundnut/,
-    tree_nut: /cashew|kaju|tree nut|almond|badam|walnut|pista/,
-    egg: /\beggs?\b/,
-    soy: /soy/,
-    gluten: /gluten/,
-    dairy: /dairy|milk|lactose/,
-    shellfish: /shellfish|prawn|shrimp|crab/,
+    peanut: /peanut|groundnut|moongphali/,
+    tree_nut: /cashew|kaju|tree[ _-]nut|almond|badam|walnut|pista/,
+    egg: /\beggs?\b|omelette|\banda\b/,
+    soy: /soy|tofu/,
+    gluten: /gluten|wheat|maida/,
+    dairy: /dairy|milk|lactose|cheese|butter|ghee|paneer|curd/,
+    shellfish: /shellfish|prawn|shrimp|crab|lobster/,
   }
   const avoid = new Set(previous.avoid)
-  if (/no |without|allerg|free|avoid|exclude/.test(t))
+  const directive = t.match(
+    /\b(?:no|without|avoid|exclude|allergic to|intolerant to)\b/,
+  )
+  if (directive || /allerg|free|intoleran/.test(t)) {
+    const subject =
+      directive && !/allerg|free|intoleran/.test(t.slice(0, directive.index))
+        ? t.slice(directive.index)
+        : t
+    if (/\bnuts?\b/.test(subject.replace(/\btree[ _-]nuts?\b/g, ''))) {
+      avoid.add('peanut')
+      avoid.add('tree_nut')
+    }
     for (const [key, re] of Object.entries(exclusions))
-      if (re.test(t)) avoid.add(key)
+      if (re.test(subject)) avoid.add(key)
+  }
   return {
     ...previous,
     avoid: [...avoid],
     cap: limit
-      ? Number(limit[2]) * 100 - (/under|below|less/.test(limit[1]) ? 1 : 0)
+      ? Math.round(Number(limit[2].replaceAll(',', '')) * 100) -
+        (/under|below|less/.test(limit[1]) ? 1 : 0)
       : previous.cap,
     eta: mins ? Number(mins[1]) : previous.eta,
     diet: /jain/.test(t)

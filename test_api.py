@@ -21,7 +21,7 @@ client = TestClient(api.app)
 
 def login(**kwargs):
     profile = dict(city="Bengaluru", diet="veg", lat=13.04221, lng=77.61355)
-    response = client.post("/api/eval/token", json=profile | kwargs)
+    response = client.post("/api/guest", json=profile | kwargs)
     return {"Authorization": "Bearer " + response.json()["token"]}
 
 

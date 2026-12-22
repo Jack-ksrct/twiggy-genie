@@ -6,7 +6,7 @@ import { restrictions } from './verify-conflict.mjs'
 
 const account = (auth) => rest('/api/me', 'GET', undefined, auth)
 const login = async (profile) =>
-  'Bearer ' + (await rest('/api/eval/token', 'POST', profile, '')).token
+  'Bearer ' + (await rest('/api/guest', 'POST', profile, '')).token
 
 // A synthetic user explicitly chooses the displayed change, then selects
 // a card. Keep this separate from the original request and its score.
@@ -40,7 +40,10 @@ export async function tryFollowUp(auth, reply, original) {
     assert.equal(quote.receipt.total_paise, pick.total_paise)
     assert.deepEqual(quote.receipt.conflicts, [])
     const args = { confirmation_id: quote.confirmation_id }
-    const premature = await client.callTool({ name: 'place_order', arguments: args })
+    const premature = await client.callTool({
+      name: 'place_order',
+      arguments: args,
+    })
     assert.equal(premature.isError, true)
     assert.equal((await account(auth)).orders.length, 0)
     const approval = await rest('/api/approve', 'POST', args, auth)

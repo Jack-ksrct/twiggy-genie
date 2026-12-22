@@ -12,8 +12,12 @@ os.chdir(root)
 processes = []
 
 
-def run(*args, cwd=root):
-    processes.append(subprocess.Popen(args, cwd=cwd))
+def run(*args, cwd=root, commerce=False):
+    env = os.environ.copy()
+    if not commerce:
+        for name in ("DATABASE_URL", "TWIGGY_TEST_URL", "PGPASSWORD"):
+            env.pop(name, None)
+    processes.append(subprocess.Popen(args, cwd=cwd, env=env))
 
 
 if not os.getenv("DATABASE_URL"):
@@ -23,7 +27,16 @@ if not os.getenv("DATABASE_URL"):
 
 signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
 try:
-    run(sys.executable, "-m", "uvicorn", "backend.main:app", "--port", "8000")
+    run(
+        sys.executable,
+        "-m",
+        "uvicorn",
+        "backend.main:app",
+        "--port",
+        "8000",
+        "--no-access-log",
+        commerce=True,
+    )
     run("node", "runtime/deps/model.mjs")
     run(
         "node",

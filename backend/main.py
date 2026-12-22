@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from mcp.server.fastmcp import Context, FastMCP
 from psycopg.types.json import Jsonb
+from psycopg_pool import PoolTimeout
 from pydantic import Field, StrictBool, StrictInt
 from starlette.concurrency import run_in_threadpool
 
@@ -29,12 +30,13 @@ from .commerce import (
     dishes,
     eligible,
     menus,
-    normalize,
+    exclusions,
     restaurants,
     travel,
 )
 
 app = FastAPI(title="Twiggy Genie • simulation")
+logger = logging.getLogger(__name__)
 lock = RLock()
 
 
@@ -57,6 +59,11 @@ class Signup(Credentials):
 
 @app.post("/api/eval/token")
 def provision(profile: Profile):
+    return store.create(profile, audience="mcp")
+
+
+@app.post("/api/guest")
+def web_guest(profile: Profile):
     return store.create(profile)
 
 
@@ -72,9 +79,12 @@ def login(body: Credentials):
 
 @app.post("/api/logout")
 def logout(auth: HTTPAuthorizationCredentials = Depends(HTTPBearer())):
+    if not auth.credentials.startswith("web_"):
+        raise HTTPException(401, "Invalid or expired token")
     with store.database().connection() as db:
         db.execute(
-            "delete from tokens where digest=%s", (store.digest(auth.credentials),)
+            "delete from tokens where digest=%s",
+            (store.digest(auth.credentials),),
         )
     return {"ok": True}
 
@@ -115,7 +125,7 @@ def update(profile: Profile, s=Depends(current, scope="function")):
 class Limits(Input):
     cap: int | None = Field(None, ge=0)
     eta: int | None = Field(None, gt=0)
-    avoid: list[str] = Field(default_factory=list)
+    avoid: list[str] = Field(default_factory=list, max_length=32)
     diet: Literal["jain", "veg", "eggetarian", "nonveg"] | None = None
     spice: Literal[-1, 1] | None = None
 
@@ -124,9 +134,7 @@ class Limits(Input):
 def restrict(body: Limits, s=Depends(current, scope="function")):
     new = body.model_dump(exclude_none=True)
     try:
-        new["avoid"] = sorted(
-            set(s.limits.get("avoid", [])) | {normalize(x) for x in new["avoid"]}
-        )
+        new["avoid"] = sorted(set(s.limits.get("avoid", [])) | exclusions(new["avoid"]))
     except ValueError:
         raise HTTPException(422, "Unknown allergen")
     if "diet" in s.limits and "diet" in new:
@@ -318,20 +326,43 @@ server = FastMCP("Twiggy", stateless_http=True, json_response=True)
 
 def authorized(fn):
     @wraps(fn)
-    def invoke(ctx, *args, **kwargs):
-        header = ctx.request_context.request.headers["authorization"]
-        with store.transaction(header.split()[1]) as s:
-            s.request_web = (
-                ctx.request_context.request.headers.get("x-twiggy-client") == "web"
-            )
-            return fn(s, *args, **kwargs)
+    async def invoke(ctx, *args, **kwargs):
+        request = ctx.request_context.request
+        token = request.headers["authorization"].split()[1]
+        audience = channel(request)
+
+        def transact():
+            with store.transaction(token, audience) as s:
+                s.request_web = audience == "web"
+                return fn(s, *args, **kwargs)
+
+        # FastMCP turns exception messages into client-visible text. Keep
+        # database / runtime details out of tool results and off the event loop.
+        try:
+            return await run_in_threadpool(transact)
+        except HTTPException as error:
+            detail = error.detail
+            if isinstance(detail, dict):
+                detail = detail.get("reasons", [])
+            if isinstance(detail, list):
+                detail = ", ".join(detail)
+            raise ValueError(detail or "REQUEST_REJECTED") from None
+        except Exception as error:
+            logger.error("Tool %s failed (%s)", fn.__name__, type(error).__name__)
+            raise RuntimeError("TOOL_TEMPORARILY_UNAVAILABLE") from None
 
     return invoke
 
 
-def validate(token):
+def channel(request):
+    # Only the loopback Next.js client sends this header. The public
+    # gateway strips it before forwarding any request to the MCP port.
+    return "web" if request.headers.get("x-twiggy-client") == "web" else "mcp"
+
+
+def validate(token, audience):
     with store.database().connection() as db:
-        store.owner_for(db, token)
+        store.owner_for(db, token, audience)
 
 
 @app.middleware("http")
@@ -341,9 +372,19 @@ async def protect_mcp(request, call_next):
         try:
             if len(parts) != 2 or parts[0].lower() != "bearer":
                 raise HTTPException(401)
-            await run_in_threadpool(validate, parts[1])
+            await run_in_threadpool(validate, parts[1], channel(request))
         except HTTPException:
-            return JSONResponse({"detail": "Unauthorized"}, status_code=401)
+            return JSONResponse(
+                {"detail": "Unauthorized"},
+                status_code=401,
+                headers={"Cache-Control": "no-store", "WWW-Authenticate": "Bearer"},
+            )
+        except PoolTimeout:
+            return JSONResponse(
+                {"detail": "Service busy"},
+                status_code=503,
+                headers={"Cache-Control": "no-store", "Retry-After": "5"},
+            )
     response = await call_next(request)
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
@@ -576,7 +617,7 @@ async def worker():
         try:
             await run_in_threadpool(store.tick)
         except Exception:
-            logging.exception("Order worker will retry")
+            logger.exception("Order worker will retry")
         await asyncio.sleep(2)
 
 

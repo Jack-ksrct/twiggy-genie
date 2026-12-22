@@ -8,6 +8,8 @@ export async function rest(path, method, body, authorization) {
     headers: { 'Content-Type': 'application/json', authorization },
     body: JSON.stringify(body),
     cache: 'no-store',
+    signal: AbortSignal.timeout(15000),
+    redirect: 'error',
   })
   const data = await response.json()
   if (!response.ok) {
@@ -25,6 +27,7 @@ export async function connect(authorization, web = false) {
   await client.connect(
     new StreamableHTTPClientTransport(new URL('/mcp', base), {
       requestInit: {
+        redirect: 'error',
         headers: {
           authorization,
           ...(web ? { 'x-twiggy-client': 'web' } : {}),

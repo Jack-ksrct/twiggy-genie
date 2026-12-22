@@ -14,7 +14,7 @@ from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
-from .commerce import Profile, normalize
+from .commerce import Profile, exclusions
 
 SCHEMA = """
 create table if not exists accounts(
@@ -82,7 +82,7 @@ def clean(profile):
     if profile.lat is None:
         profile.lat, profile.lng = CENTRES[profile.city]
     try:
-        profile.allergens = sorted({normalize(a) for a in profile.allergens})
+        profile.allergens = sorted(exclusions(profile.allergens))
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     return profile
@@ -92,8 +92,10 @@ def digest(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def issue(db, owner):
-    token = token_urlsafe(32)
+def issue(db, owner, audience="web"):
+    # The digest covers both the channel and random value. A prefix alone
+    # never grants access, and pre-upgrade unscoped sessions fail closed.
+    token = audience + "_" + token_urlsafe(32)
     db.execute(
         "insert into tokens values(%s,%s,now()+interval '12 hours')",
         (digest(token), owner),
@@ -115,7 +117,7 @@ def reserve_login(email):
         raise HTTPException(429, "Please wait a minute before trying again")
 
 
-def create(profile, email=None, password=None):
+def create(profile, email=None, password=None, *, audience="web"):
     owner = token_urlsafe(20)
     clean(profile)
     password_hash = None
@@ -133,7 +135,7 @@ def create(profile, email=None, password=None):
                     Jsonb(profile.model_dump()),
                 ),
             )
-            return issue(db, owner)
+            return issue(db, owner, audience)
     except UniqueViolation:
         raise HTTPException(409, "Account already exists")
 
@@ -181,7 +183,9 @@ class Session:
         return p
 
 
-def owner_for(db, token):
+def owner_for(db, token, audience="web"):
+    if not token.startswith(audience + "_"):
+        raise HTTPException(401, "Invalid or expired token")
     row = db.execute(
         "select owner from tokens where digest=%s and expires>clock_timestamp() for share",
         (digest(token),),
@@ -192,9 +196,9 @@ def owner_for(db, token):
 
 
 @contextmanager
-def transaction(token):
+def transaction(token, audience="web"):
     with database().connection() as db:
-        owner = owner_for(db, token)
+        owner = owner_for(db, token, audience)
         email, profile, limits, cart, version, quote = db.execute(
             "select email,profile,constraints_json,cart,version,active_quote from accounts where id=%s for update",
             (owner,),

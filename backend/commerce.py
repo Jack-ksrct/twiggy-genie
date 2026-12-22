@@ -44,7 +44,7 @@ class Profile(Input):
     address: str = Field("City centre", min_length=1, max_length=220)
     city: Literal["Bengaluru", "Delhi", "Mumbai", "Pune", "Chennai", "Hyderabad"]
     diet: Literal["veg", "nonveg", "jain", "eggetarian"]
-    allergens: list[str] = Field(default_factory=list)
+    allergens: list[str] = Field(default_factory=list, max_length=32)
     budget: int | None = Field(None, gt=0)
     exclusive: bool = False
     max_eta: int | None = Field(None, gt=0)
@@ -62,6 +62,13 @@ def normalize(value):
         if re.fullmatch(pattern, term):
             return key
     raise ValueError("Unknown allergen")
+
+
+def exclusions(values):
+    result = {normalize(value) for value in values}
+    if any(value.strip().lower() in ("nut", "nuts") for value in values):
+        result.add("peanut")
+    return result
 
 
 def available(r, city, now):
@@ -97,6 +104,8 @@ def eligible(d, p):
     excluded = set(p.allergens)
     if p.diet in ("veg", "jain"):
         excluded.add("egg")
+    if "egg" in excluded and d["veg_type"] == "egg":
+        return False
     description = restaurants.get(d["restaurant_id"], {}).get("description", "").lower()
     if excluded and re.search(
         r"\b(contains|includes|made with|may contain|traces of)\b", description

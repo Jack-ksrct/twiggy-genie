@@ -97,7 +97,7 @@ function QuoteActions({ quote, send, review }) {
   )
 }
 
-function Account({ email, close, done, history }) {
+function Account({ email, close, done, history, call }) {
   const [signup, setSignup] = useState(false),
     [error, setError] = useState(''),
     [waiting, setWaiting] = useState(false)
@@ -108,8 +108,9 @@ function Account({ email, close, done, history }) {
     setError('')
     try {
       if (email) {
-        await api('', 'logout')
-        done(await api('', 'guest', defaults))
+        await call('logout')
+        window.location.reload()
+        return
       } else {
         const args = {
           email: form.get('email'),
@@ -121,7 +122,7 @@ function Account({ email, close, done, history }) {
             address: form.get('address'),
             city: form.get('city'),
           }
-        done(await api('', signup ? 'signup' : 'login', args))
+        done(await call(signup ? 'signup' : 'login', args))
       }
     } catch (e) {
       setError(e.message)
@@ -353,7 +354,7 @@ function Profile({ profile, close, save }) {
 
 export default function Page() {
   const [profile, setProfile] = useState(defaults),
-    [token, setToken] = useState(''),
+    [sessionTag, setSessionTag] = useState(''),
     [cart, setCart] = useState(empty)
   const [messages, setMessages] = useState([]),
     [input, setInput] = useState(''),
@@ -369,7 +370,7 @@ export default function Page() {
     lock = useRef(false)
   const say = (text, extra = {}) =>
     setMessages((m) => [...m, { text, ...extra }])
-  const call = (name, args) => api(token, name, args)
+  const call = (name, args) => api(sessionTag, name, args)
   async function run(fn) {
     if (lock.current) return
     lock.current = true
@@ -403,7 +404,7 @@ export default function Page() {
   function load(me) {
     setProfile(me.profile)
     setEmail(me.email)
-    setToken('active')
+    setSessionTag(me.sessionTag)
     setCart(me.cart)
     setFilters(me.limits)
     setHistory(me.orders)
@@ -420,11 +421,18 @@ export default function Page() {
   }
   function reset(p) {
     run(async () => {
-      if (!token) return load(await api('', 'guest', defaults))
+      if (!sessionTag) return load(await api('', 'guest', defaults))
       await call('profile', p)
       load(await call('me'))
     })
   }
+  useEffect(() => {
+    const changed = (event) => {
+      if (event.key === 'twiggy-account-change') window.location.reload()
+    }
+    window.addEventListener('storage', changed)
+    return () => window.removeEventListener('storage', changed)
+  }, [])
   useEffect(() => {
     if (init.current) return
     init.current = true
@@ -453,7 +461,7 @@ export default function Page() {
       5000,
     )
     return () => clearInterval(id)
-  }, [token, order?.order_id, order?.status])
+  }, [sessionTag, order?.order_id, order?.status])
   function check(items, f = filters) {
     const subtotal = items.reduce((s, d) => s + d.price * d.quantity * 100, 0)
     if (
@@ -536,7 +544,7 @@ export default function Page() {
     let count = 0,
       total = 0
     await api(
-      token,
+      sessionTag,
       'discover',
       { restaurant: cart.items[0]?.restaurant_id },
       (row) => {
@@ -667,7 +675,7 @@ export default function Page() {
         )
       }
       let response
-      await api(token, 'turn', { text }, (row) => {
+      await api(sessionTag, 'turn', { text }, (row) => {
         if (row.error) throw Error(row.error)
         if (row.reply)
           setTrace((old) =>
@@ -719,7 +727,7 @@ export default function Page() {
   const cityButton = (
     <button
       className="city"
-      disabled={busy || !token}
+      disabled={busy || !sessionTag}
       onClick={() => setModal(true)}
     >
       <MapPin size={17} />
@@ -731,7 +739,7 @@ export default function Page() {
     <button
       title="Edit meal preferences and delivery address"
       className="prefs"
-      disabled={busy || !token}
+      disabled={busy || !sessionTag}
       onClick={() => setModal(true)}
     >
       <Leaf size={15} />
@@ -804,7 +812,7 @@ export default function Page() {
                 <div className="prompts">
                   {prompts.map(([Icon, title, query, color]) => (
                     <button
-                      disabled={!token || busy}
+                      disabled={!sessionTag || busy}
                       key={title}
                       onClick={() => send(query)}
                     >
@@ -963,7 +971,7 @@ export default function Page() {
               />
               <button
                 aria-label="Send"
-                disabled={!input.trim() || busy || !token}
+                disabled={!input.trim() || busy || !sessionTag}
               >
                 <ArrowUp />
               </button>
@@ -1049,6 +1057,7 @@ export default function Page() {
       </main>
       {account && (
         <Account
+          call={call}
           email={email}
           close={() => setAccount(false)}
           done={load}

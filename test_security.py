@@ -2,12 +2,58 @@
 
 import secrets
 import unittest
+import asyncio
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from test_api import api, client, login
 
 
 class SessionControls(unittest.TestCase):
+    def test_session_channels_are_separate(self):
+        profile = {"city": "Delhi", "diet": "veg"}
+        token = client.post("/api/eval/token", json=profile).json()["token"]
+        external = {"Authorization": "Bearer " + token}
+        self.assertEqual(client.get("/api/me", headers=external).status_code, 401)
+        self.assertEqual(client.post("/api/logout", headers=external).status_code, 401)
+        self.assertEqual(client.post("/mcp", headers=login(), json={}).status_code, 401)
+        with api.store.database().connection() as db:
+            self.assertIsInstance(api.store.owner_for(db, token, "mcp"), str)
+            with self.assertRaises(api.HTTPException):
+                api.store.owner_for(db, "web_" + token[4:], "web")
+
+    def test_unexpected_errors_do_not_escape_the_mcp_adapter(self):
+        marker = secrets.token_hex(10)
+
+        @api.authorized
+        def fault(ctx):
+            raise RuntimeError(marker)
+
+        headers = {"authorization": login()["Authorization"], "x-twiggy-client": "web"}
+        ctx = SimpleNamespace(
+            request_context=SimpleNamespace(request=SimpleNamespace(headers=headers))
+        )
+        with self.assertLogs("backend.main", level="ERROR") as messages:
+            with self.assertRaisesRegex(RuntimeError, "^TOOL_TEMPORARILY_UNAVAILABLE$"):
+                asyncio.run(fault(ctx))
+        self.assertNotIn(marker, " ".join(messages.output))
+
+    def test_nut_exclusions_across_account_and_chat(self):
+        h = login(allergens=["nuts"])
+        self.assertEqual(
+            client.get("/api/me", headers=h).json()["profile"]["allergens"],
+            ["peanut", "tree_nut"],
+        )
+        result = client.put("/api/limits", headers=login(), json={"avoid": ["nut"]})
+        self.assertEqual(result.json()["avoid"], ["peanut", "tree_nut"])
+        self.assertEqual(
+            client.post(
+                "/api/eval/token",
+                json={"city": "Pune", "diet": "veg", "allergens": ["unlisted"]},
+            ).status_code,
+            422,
+        )
+
     @classmethod
     def setUpClass(cls):
         with api.store.database().connection() as db:
