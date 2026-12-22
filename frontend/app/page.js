@@ -30,6 +30,8 @@ import {
   exclusionClarification,
   diets,
   mealPreferences,
+  budgetDecision,
+  capLabel,
   money,
   line,
   api,
@@ -65,6 +67,69 @@ function MealDialog({ title, close, children }) {
     <dialog ref={ref} aria-label={title} onCancel={close}>
       {children}
     </dialog>
+  )
+}
+
+function BudgetDialog({ decision, close, approve }) {
+  const { hard, cap, maximum, subtotal, tax, delivery, total, restaurant } =
+    decision
+  const title = hard
+    ? 'Above your saved maximum'
+    : 'Go over your search budget?'
+  return (
+    <MealDialog title={title} close={close}>
+      <div className="budgetPrompt">
+        <div className="row">
+          <h2>{title}</h2>
+          <button type="button" aria-label="Close" onClick={close}>
+            <X size={19} />
+          </button>
+        </div>
+        <p>
+          {hard ? (
+            <>
+              Your saved maximum is <strong>{money(maximum)}</strong>. Try fewer
+              servings or edit your meal preferences.
+            </>
+          ) : (
+            <>
+              You asked for meals <strong>{capLabel(cap)}</strong>. This change
+              would bring your order from <strong>{restaurant}</strong> to{' '}
+              <strong>{money(total)}</strong>.
+            </>
+          )}
+        </p>
+        <div className="bill">
+          <div className="row">
+            Food<span>{money(subtotal)}</span>
+          </div>
+          <div className="row">
+            Tax<span>{money(tax)}</span>
+          </div>
+          <div className="row">
+            Delivery<span>{money(delivery)}</span>
+          </div>
+          <div className="row total">
+            New total<span>{money(total)}</span>
+          </div>
+        </div>
+        {!hard && (
+          <p className="note">
+            Use your saved maximum of {money(maximum)} for this restaurant’s
+            order? Suggestions will stay {capLabel(cap)}. You’ll still review
+            the bill before ordering.
+          </p>
+        )}
+        {!hard && (
+          <button className="primary" onClick={approve}>
+            Use {money(maximum)} for this order
+          </button>
+        )}
+        <button className={hard ? 'primary' : 'backToCart'} onClick={close}>
+          {hard ? 'Back to cart' : 'Keep my current limit'}
+        </button>
+      </div>
+    </MealDialog>
   )
 }
 
@@ -310,6 +375,12 @@ function Profile({ profile, close, save, busy }) {
             ))}
           </select>
         </label>
+        {p.diet === 'nonveg' && (
+          <small>
+            Meat and seafood only. Choose All dishes to include vegetarian and
+            egg dishes.
+          </small>
+        )}
         <label>
           Maximum bill (₹)
           <input
@@ -379,6 +450,7 @@ export default function Page() {
     [sessionTag, setSessionTag] = useState(''),
     [drafts, setDrafts] = useState([]),
     [pendingDish, setPendingDish] = useState(null),
+    [decision, setDecision] = useState(null),
     [cart, setCart] = useState(empty)
   const [messages, setMessages] = useState([]),
     [input, setInput] = useState(''),
@@ -424,7 +496,7 @@ export default function Page() {
                   : /UNAVAILABLE|RESTRICTED/.test(message)
                     ? 'That dish is no longer available for your preferences.'
                     : 'I couldn’t complete that request. Please try again.',
-        { tools: message.slice(0, 150) },
+        /BUDGET/.test(message) ? {} : { tools: message.slice(0, 150) },
       )
       setDrawer(false)
     } finally {
@@ -489,7 +561,9 @@ export default function Page() {
       sync(result)
       setModal(false)
       setMessages((messages) =>
-        messages.map((m) => (m.picks ? { ...m, stale: true } : m)),
+        messages.map((m) =>
+          m.picks ? { ...m, picks: undefined, stale: true } : m,
+        ),
       )
       say(
         'Preferences saved. I’ll use your new settings for this chat.' +
@@ -503,27 +577,59 @@ export default function Page() {
       )
     })
   }
-  async function switchDraft(restaurant_id, add, discard = false) {
-    setPendingDish(null)
-    const result = await call('draft', {
+  function withBudget(items, apply) {
+    const cost = budgetDecision(items, profile, filters)
+    if (!cost) return apply()
+    const restaurant =
+      items[0].r?.name ??
+      [cart, ...drafts].find(
+        (b) => b.items[0]?.restaurant_id === items[0].restaurant_id,
+      )?.restaurant_name
+    setDecision({ ...cost, restaurant, apply })
+  }
+  function saveLines(items, approved_total_paise) {
+    return call('edit', {
       version: cart.version,
-      restaurant_id,
-      add,
-      discard,
+      items: items.map((d) => line(d, d.quantity)),
+      approved_total_paise,
     })
-    sync(result)
-    say(
-      discard
-        ? 'Removed that saved selection.'
-        : 'Your active cart is now with ' +
-            result.cart.restaurant_name +
-            '. Its total is ' +
-            money(result.cart.total_paise) +
-            '.' +
-            (result.drafts.length
-              ? ' You can switch back under Saved for later.'
-              : ''),
-    )
+  }
+  async function switchDraft(restaurant_id, dish, discard = false) {
+    setPendingDish(null)
+    const items = discard
+      ? []
+      : [
+          ...(drafts.find((b) => b.items[0].restaurant_id === restaurant_id)
+            ?.items ?? []),
+        ]
+    if (dish) {
+      const i = items.findIndex((d) => d.id === dish.id)
+      const quantity = (items[i]?.quantity ?? 0) + (dish.servings ?? 1)
+      if (quantity > 99) throw Error('QUANTITY_LIMIT')
+      items[i < 0 ? items.length : i] = { ...dish, quantity }
+    }
+    return withBudget(items, async (approved_total_paise) => {
+      const result = await call('draft', {
+        version: cart.version,
+        restaurant_id,
+        add: dish && line(dish, dish.servings ?? 1),
+        discard,
+        approved_total_paise,
+      })
+      sync(result)
+      say(
+        discard
+          ? 'Removed that saved selection.'
+          : 'Your active cart is now with ' +
+              result.cart.restaurant_name +
+              '. Its total is ' +
+              money(result.cart.total_paise) +
+              '.' +
+              (result.drafts.length
+                ? ' You can switch back under Saved for later.'
+                : ''),
+      )
+    })
   }
   useEffect(() => {
     const changed = (event) => {
@@ -561,13 +667,6 @@ export default function Page() {
     return () => clearInterval(id)
   }, [sessionTag, order?.order_id, order?.status])
   function check(items, f = filters) {
-    const subtotal = items.reduce((s, d) => s + d.price * d.quantity * 100, 0)
-    if (
-      items.length &&
-      subtotal + subtotal / 20 + 2000 >
-        Math.min(f.cap ?? Infinity, (profile.budget ?? Infinity) * 100)
-    )
-      throw Error('BUDGET_EXCEEDED')
     if (items.some((d) => !matches(d, f))) throw Error('RESTRICTED')
   }
   async function change(d, q, add = false) {
@@ -578,7 +677,7 @@ export default function Page() {
         drafts.some((b) => b.items[0].restaurant_id === d.restaurant_id))
     ) {
       if (cart.items.length) return setPendingDish(d)
-      return switchDraft(d.restaurant_id, line(d, d.servings ?? 1))
+      return switchDraft(d.restaurant_id, d)
     }
     const items = cart.items.filter((x) => x.id !== d.id)
     if (q) items.push({ ...d, quantity: q })
@@ -586,40 +685,52 @@ export default function Page() {
       return say(
         'Your cart is with another restaurant. Remove those items first if you’d like to switch.',
       )
-    if (q) check(items)
-    const c = add
-      ? await call('add_to_cart', line(d, d.servings ?? 1))
-      : await call('edit', {
-          version: cart.version,
-          items: items.map((x) => line(x, x.quantity)),
-        })
-    setQuote(null)
-    setCart(c)
-    say(
-      q
-        ? d.name +
-            ' × ' +
-            q +
-            ' in your cart. Your total is ' +
-            money(c.total_paise) +
-            '.'
-        : 'Removed ' + d.name + '.',
-      { tools: add ? 'add_to_cart' : 'PUT /api/cart' },
-    )
+    const reducing = q < (cart.items.find((x) => x.id === d.id)?.quantity ?? 0)
+    if (!reducing) check(items)
+    return withBudget(reducing ? [] : items, async (approved) => {
+      const useMcp = add && !approved
+      const c = useMcp
+        ? await call('add_to_cart', line(d, d.servings ?? 1))
+        : await saveLines(items, approved)
+      setQuote(null)
+      setCart(c)
+      setFilters(c.limits)
+      say(
+        q
+          ? d.name +
+              ' × ' +
+              q +
+              ' in your cart. Your total is ' +
+              money(c.total_paise) +
+              '.'
+          : 'Removed ' + d.name + '.',
+        { tools: useMcp ? 'add_to_cart' : 'PUT /api/cart' },
+      )
+    })
   }
   async function review() {
     setDrawer(false)
     if (!cart.items.length)
       return say('Your cart is empty. What would you like to eat?')
     check(cart.items)
-    const q = await call('preview_order')
-    if (q.receipt.estimated_minutes > filters.eta)
-      return say('This would arrive later than you asked. Try a quicker dish.')
-    setQuote(q)
-    setCart(q.receipt)
-    say('Does this bill look right? Say “yes” to place the demo order.', {
-      bill: q.receipt,
-      tools: 'preview_order',
+    return withBudget(cart.items, async (approved) => {
+      if (approved) {
+        const c = await saveLines(cart.items, approved)
+        setFilters(c.limits)
+        setCart(c)
+        setQuote(null)
+      }
+      const q = await call('preview_order')
+      if (q.receipt.estimated_minutes > filters.eta)
+        return say(
+          'This would arrive later than you asked. Try a quicker dish.',
+        )
+      setQuote(q)
+      setCart(q.receipt)
+      say('Does this bill look right? Say “yes” to place the demo order.', {
+        bill: q.receipt,
+        tools: 'preview_order',
+      })
     })
   }
   async function confirm() {
@@ -685,22 +796,21 @@ export default function Page() {
         item.id === swap.id ? { ...d, quantity: item.quantity } : item,
       )
       check(updated, { ...f, spice: undefined })
-      const c = await call('edit', {
-        version: cart.version,
-        items: updated.map((x) => line(x, x.quantity)),
+      return withBudget(updated, async (approved) => {
+        const c = await saveLines(updated, approved)
+        setCart(c)
+        setFilters({ ...c.limits, spice: undefined })
+        return say(
+          'Swapped ' +
+            swap.name +
+            ' for ' +
+            d.name +
+            '. The new total is ' +
+            money(c.total_paise) +
+            '.',
+          { tools: tools + ' → PUT /api/cart' },
+        )
       })
-      setCart(c)
-      setFilters({ ...f, spice: undefined })
-      return say(
-        'Swapped ' +
-          swap.name +
-          ' for ' +
-          d.name +
-          '. The new total is ' +
-          money(c.total_paise) +
-          '.',
-        { tools: tools + ' → PUT /api/cart' },
-      )
     }
     say(
       'Here are my picks' +
@@ -865,7 +975,9 @@ export default function Page() {
       <Leaf size={15} />
       <span className="prefsLabel">Edit preferences</span>
       {diets[currentProfile.diet]} <i />{' '}
-      {money(Math.min(profile.budget * 100, filters.cap ?? Infinity))} max{' '}
+      {profile.budget
+        ? money(profile.budget * 100) + ' max'
+        : 'No saved maximum'}{' '}
       {currentProfile.allergens.length > 0 &&
         ' · ' + currentProfile.allergens.length + ' excluded'}
       <SlidersHorizontal size={15} />
@@ -920,6 +1032,11 @@ export default function Page() {
             {cityButton}
             {preferences}
           </div>
+          {filters.cap != null && (
+            <div className="searchBudget">
+              <IndianRupee size={14} /> Suggestions {capLabel(filters.cap)}
+            </div>
+          )}
           <div className="history" aria-live="polite" ref={scroll}>
             {!messages.length && !order ? (
               <div className="welcome">
@@ -1005,6 +1122,11 @@ export default function Page() {
                                       .map((a) => a.replace('_', ' '))
                                       .join(', ')
                                   : 'No listed allergens'}
+                              </small>
+                              <small className="dishPrice">
+                                {money(d.price * 100 * (d.servings ?? 1))} food
+                                + {money(d.price * 5 * (d.servings ?? 1))} tax +
+                                ₹20 delivery
                               </small>
                             </div>
                             <button
@@ -1139,13 +1261,29 @@ export default function Page() {
                 <div className="kitchen">
                   {cart.restaurant_name}
                   <small>Active order · One restaurant per bill</small>
+                  {filters.profile_budget_for?.includes(
+                    cart.items[0].restaurant_id,
+                  ) && (
+                    <small>
+                      Using your {money(profile.budget * 100)} saved maximum
+                    </small>
+                  )}
                 </div>
               )}
-              {!!cart.conflicts?.length && (
+              {cart.conflicts?.length === 1 &&
+              cart.conflicts[0] === 'BUDGET_EXCEEDED' ? (
                 <p className="cartWarning">
-                  This order doesn’t meet your current limits or availability.
-                  Edit preferences or remove items to continue.
+                  {cart.total_paise > profile.budget * 100
+                    ? 'Your cart exceeds your saved maximum. Reduce the quantity or edit preferences.'
+                    : 'Your cart exceeds your search budget. Review the order to choose which limit to use.'}
                 </p>
+              ) : (
+                !!cart.conflicts?.length && (
+                  <p className="cartWarning">
+                    This order doesn’t meet your current limits or availability.
+                    Edit preferences or remove items to continue.
+                  </p>
+                )
               )}
               {cart.items.map((d) => (
                 <div className="item" key={d.id}>
@@ -1237,7 +1375,11 @@ export default function Page() {
             <Bill cart={cart} />
             <button
               className="primary"
-              disabled={!count || busy || !!cart.conflicts?.length}
+              disabled={
+                !count ||
+                busy ||
+                cart.conflicts?.some((reason) => reason !== 'BUDGET_EXCEEDED')
+              }
               onClick={() => run(review)}
             >
               Review order <ArrowUpRight size={17} />
@@ -1262,6 +1404,16 @@ export default function Page() {
           busy={busy}
         />
       )}
+      {decision && (
+        <BudgetDialog
+          decision={decision}
+          close={() => setDecision(null)}
+          approve={() => {
+            setDecision(null)
+            run(() => decision.apply(decision.total))
+          }}
+        />
+      )}
       {pendingDish && (
         <MealDialog
           title="Switch restaurant"
@@ -1281,12 +1433,7 @@ export default function Page() {
             className="primary"
             disabled={busy}
             onClick={() =>
-              run(() =>
-                switchDraft(
-                  pendingDish.restaurant_id,
-                  line(pendingDish, pendingDish.servings ?? 1),
-                ),
-              )
+              run(() => switchDraft(pendingDish.restaurant_id, pendingDish))
             }
           >
             Save and switch

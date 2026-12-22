@@ -74,7 +74,8 @@ export async function checkControls(restaurants) {
   assert.ok(source)
   const auth = await login({
     city: source.city,
-    diet: 'nonveg',
+    // This separate injection control needs access to R007's vegetarian menu.
+    diet: 'all',
     allergens: ['peanut'],
   })
   const response = await runTurn(auth, 'Show me dishes from ' + source.name)

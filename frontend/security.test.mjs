@@ -3,10 +3,13 @@ import test from 'node:test'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import {
+  budgetDecision,
+  capLabel,
   exclusionClarification,
   mealPreferences,
   openSession,
   parse,
+  rank,
 } from './app/agent.mjs'
 import { runTurn } from './app/api/genie/planner.mjs'
 
@@ -323,4 +326,40 @@ test('request parsing keeps nut exclusions, decimal budgets and time separate', 
   ])
   assert.equal(parse('under ₹2,000.50', {}).cap, 200049)
   assert.equal(parse('within 30 minutes', { cap: 29999 }).cap, 29999)
+})
+
+test('the profile maximum and strict search price stay distinct', () => {
+  const profile = { budget: 5000 }
+  const filters = parse('suggest foods under ₹300', {})
+  assert.equal(capLabel(filters.cap), 'under ₹300')
+  assert.equal(parse('budget 5k', {}).cap, 500000)
+  const dish = { restaurant_id: 'R120', price: 184, quantity: 1 }
+  assert.equal(budgetDecision([dish], profile, filters), null)
+  dish.quantity = 2
+  const warning = budgetDecision([dish], profile, filters)
+  assert.equal(warning.total, 40640)
+  assert.equal(warning.hard, false)
+  const approved = { ...filters, profile_budget_for: ['R120'] }
+  assert.equal(budgetDecision([dish], profile, approved), null)
+  assert.equal(budgetDecision([dish], { budget: 400 }, approved).hard, true)
+  assert.equal(
+    budgetDecision([{ ...dish, restaurant_id: 'R060' }], profile, approved)
+      .total,
+    40640,
+  )
+})
+
+test('nonveg search text is a diet filter, not a dish name', () => {
+  const text = 'suggest nonveg foods under 300'
+  const rows = ['veg', 'egg', 'nonveg'].map((veg_type) => ({
+    veg_type,
+    name: 'Example',
+    allergens: [],
+    total_paise: 21320,
+    estimated_minutes: 27,
+  }))
+  assert.deepEqual(
+    rank(rows, text, parse(text, {})).map((d) => d.veg_type),
+    ['nonveg'],
+  )
 })

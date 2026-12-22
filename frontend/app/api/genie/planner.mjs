@@ -118,14 +118,28 @@ export async function runTurn(auth, text, emit = () => {}) {
       })
       return done('track', order.status.replaceAll('_', ' '), { order })
     }
-    const f = parse(t, me.limits)
+    // Only submit a new cap if the user supplied one in this turn. The server
+    // owns per-restaurant approvals and keeps existing limits on other turns.
+    const { avoid, spice, eta, diet } = me.limits
+    const f = parse(t, { avoid, spice, eta, diet })
+    const meatOnly = me.profile.diet === 'nonveg'
+    const mixed = me.profile.diet === 'all'
+    if (
+      (meatOnly && f.diet && f.diet !== 'nonveg') ||
+      (!meatOnly && !mixed && f.diet === 'nonveg')
+    )
+      return done(
+        'clarify',
+        'That conflicts with your selected diet. Would you like to edit your meal preferences?',
+      )
     const limits = await rest('/api/limits', 'PUT', f, auth)
     const allergies = new Set([...me.profile.allergens, ...limits.avoid])
     const blocked =
       (allergies.has('egg') && /\begg (fried|biryani)/.test(t)) ||
       (allergies.has('shellfish') && /prawn|crab|shrimp/.test(t)) ||
       (allergies.has('peanut') && /peanut chikki/.test(t)) ||
-      (me.profile.diet !== 'nonveg' &&
+      (!meatOnly &&
+        !mixed &&
         /\b(chicken|mutton|prawn|crab|fish)\b/.test(t) &&
         !/(without|no) /.test(t))
     if (blocked)
@@ -156,12 +170,11 @@ export async function runTurn(auth, text, emit = () => {}) {
       'search_restaurants',
       me.cart.items.length ? {} : { explain_servings: q },
     )
-    const cap = Math.min(
-      limits.cap ?? Infinity,
-      me.profile.budget
-        ? me.profile.budget * 100 - Number(me.profile.exclusive)
-        : Infinity,
-    )
+    const maximum =
+      me.profile.budget == null
+        ? Infinity
+        : me.profile.budget * 100 - Number(me.profile.exclusive)
+    const cap = Math.min(limits.cap ?? Infinity, maximum)
     const conflict = (reason, message, options = {}) =>
       done('clarify', message, {
         limits,
@@ -302,7 +315,12 @@ export async function runTurn(auth, text, emit = () => {}) {
           (d.restaurant_id === current ? me.cart : saved.get(d.restaurant_id))
             ?.subtotal_paise || 0
         const value = subtotal + d.price * 100 * q
-        return value + value / 20 + 2000 <= cap
+        // The requested price filters each suggestion. Crossing it with a
+        // combined bill requires a separate decision before an actual edit.
+        return (
+          d.price * q * 105 + 2000 <= cap &&
+          value + value / 20 + 2000 <= maximum
+        )
       })
       .filter(
         (d, i, a) =>
@@ -374,6 +392,16 @@ export async function runTurn(auth, text, emit = () => {}) {
           'suggest',
           'Each restaurant has its own bill. Select a dish to switch restaurants and keep your other selections.',
           { picks, limits },
+        )
+      const nextSubtotal = me.cart.subtotal_paise + picks[0].price * q * 100
+      if (
+        nextSubtotal + nextSubtotal / 20 + 2000 > cap &&
+        !limits.profile_budget_for?.includes(current)
+      )
+        return done(
+          'suggest',
+          'This dish fits your search, but adding it would put the full bill over your limit. Select Add to review the new total.',
+          { picks: [picks[0]], limits },
         )
       const cart = await call('add_to_cart', line(picks[0], q))
       const quote = await call('preview_order')

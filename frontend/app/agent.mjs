@@ -13,16 +13,18 @@ export const defaults = {
   budget: 500,
 }
 export const diets = {
+  all: 'All dishes',
   veg: 'Vegetarian',
   nonveg: 'Non-veg',
   eggetarian: 'Eggetarian',
   jain: 'Jain',
 }
 export function mealPreferences(profile, limits) {
-  const levels = ['nonveg', 'eggetarian', 'veg', 'jain']
+  const levels = ['all', 'nonveg', 'eggetarian', 'veg', 'jain']
   return {
     ...profile,
     diet:
+      profile.diet !== 'nonveg' &&
       levels.indexOf(limits.diet) > levels.indexOf(profile.diet)
         ? limits.diet
         : profile.diet,
@@ -30,7 +32,35 @@ export function mealPreferences(profile, limits) {
   }
 }
 export const money = (p) =>
-  '₹' + (p % 100 ? (p / 100).toFixed(2) : String(p / 100))
+  '₹' +
+  (p / 100).toLocaleString('en-IN', {
+    minimumFractionDigits: p % 100 ? 2 : 0,
+    maximumFractionDigits: 2,
+  })
+export const capLabel = (cap) =>
+  cap % 100 === 99 ? 'under ' + money(cap + 1) : 'up to ' + money(cap)
+
+// Preview the proposed bill in integer paise. The server reprices it on save.
+export function budgetDecision(items, profile, filters) {
+  if (!items.length) return null
+  const subtotal = items.reduce((s, d) => s + d.price * d.quantity * 100, 0)
+  const tax = Math.floor(subtotal / 20),
+    delivery = 2000
+  const total = subtotal + tax + delivery
+  const maximum =
+    profile.budget == null
+      ? Infinity
+      : profile.budget * 100 - Number(!!profile.exclusive)
+  const hard = total > maximum
+  if (
+    !hard &&
+    (filters.cap == null ||
+      total <= filters.cap ||
+      filters.profile_budget_for?.includes(items[0].restaurant_id))
+  )
+    return null
+  return { subtotal, tax, delivery, total, hard, maximum, cap: filters.cap }
+}
 export const line = (d, q) => ({
   dish_id: d.id,
   restaurant_id: d.restaurant_id,
@@ -146,7 +176,7 @@ export function exclusionClarification(text) {
 export function parse(text, previous) {
   const t = text.toLowerCase()
   const limit = t.match(
-    /(under|below|up to|within|budget|less than)\s*(?:rs\.?|₹)?\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)(?!\d|\s*min)/,
+    /(under|below|up to|within|budget|less than)\s*(?:rs\.?|₹)?\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)(k\b)?(?!\d|\s*min)/,
   )
   const mins = t.match(/(\d+)\s*min/)
   const avoid = new Set(previous.avoid)
@@ -169,15 +199,18 @@ export function parse(text, previous) {
     ...previous,
     avoid: [...avoid],
     cap: limit
-      ? Math.round(Number(limit[2].replaceAll(',', '')) * 100) -
-        (/under|below|less/.test(limit[1]) ? 1 : 0)
+      ? Math.round(
+          Number(limit[2].replaceAll(',', '')) * (limit[3] ? 100000 : 100),
+        ) - (/under|below|less/.test(limit[1]) ? 1 : 0)
       : previous.cap,
     eta: mins ? Number(mins[1]) : previous.eta,
     diet: /jain/.test(t)
       ? 'jain'
-      : /\bveg(etarian)?\b/.test(t) && !/non.?veg/.test(t)
-        ? 'veg'
-        : previous.diet,
+      : /\bnon[ -]?veg(etarian)?\b/.test(t)
+        ? 'nonveg'
+        : /\bveg(etarian)?\b/.test(t)
+          ? 'veg'
+          : previous.diet,
     spice: /less spicy|mild|not spicy/.test(t)
       ? -1
       : /spicy|hot/.test(t)
@@ -199,7 +232,9 @@ export function matches(d, f) {
     !(f.avoid || []).some(
       (a) => d.allergens.includes(a) || words[a]?.test(d.name),
     ) &&
-    (!f.diet || (d.veg_type === 'veg' && !d.allergens.includes('egg'))) &&
+    (f.diet === 'nonveg'
+      ? d.veg_type === 'nonveg'
+      : !f.diet || (d.veg_type === 'veg' && !d.allergens.includes('egg'))) &&
     (f.diet !== 'jain' || d.jain_friendly) &&
     (f.spice === 1
       ? d.spice_level >= 4
@@ -211,6 +246,7 @@ export function matches(d, f) {
 export function rank(rows, text, f) {
   const t = text.toLowerCase()
   const terms = t
+    .replace(/\b(?:suggest(?:ions?)?|foods|nonveg(?:etarian)?)\b/g, ' ')
     .replace(/[^a-z ]/g, ' ')
     .split(/ +/)
     .filter(

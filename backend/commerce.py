@@ -43,7 +43,7 @@ class Input(BaseModel):
 class Profile(Input):
     address: str = Field("City centre", min_length=1, max_length=220)
     city: Literal["Bengaluru", "Delhi", "Mumbai", "Pune", "Chennai", "Hyderabad"]
-    diet: Literal["veg", "nonveg", "jain", "eggetarian"]
+    diet: Literal["veg", "nonveg", "jain", "eggetarian", "all"]
     allergens: list[str] = Field(default_factory=list, max_length=32)
     budget: int | None = Field(None, gt=0)
     exclusive: bool = False
@@ -85,12 +85,14 @@ def available(r, city, now):
 
 
 def eligible(d, p):
+    if p.diet == "nonveg" and d["veg_type"] != "nonveg":
+        return False
     if p.diet == "eggetarian" and d["veg_type"] == "nonveg":
         return False
     if p.diet in ("veg", "jain") and d["veg_type"] != "veg":
         return False
     name = d["name"].lower()
-    if p.diet != "nonveg" and re.search(
+    if p.diet not in ("nonveg", "all") and re.search(
         r"\b(chicken|fish|prawn|mutton|crab|meat|beef|pork|shrimp|lamb)\b", name
     ):
         return False

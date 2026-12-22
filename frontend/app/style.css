@@ -172,6 +172,46 @@ aside {
   background: #8d796b;
   border-radius: 100%;
 }
+.searchBudget {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 20px;
+  color: var(--leaf);
+  background: #eef5eb;
+  font-size: 13px;
+  font-weight: 600;
+}
+.budgetPrompt h2 {
+  margin: 0;
+  line-height: 1.15;
+}
+.budgetPrompt p {
+  line-height: 1.55;
+  margin: 14px 0;
+}
+.budgetPrompt .bill {
+  padding: 16px;
+  border: 1px solid var(--line);
+  background: #fbf7ef;
+  border-radius: 14px;
+}
+.budgetPrompt .bill .total {
+  margin: 0;
+}
+.backToCart {
+  color: var(--accent);
+  width: 100%;
+  justify-content: center;
+  font-weight: 600;
+  margin-top: 8px;
+  padding: 10px;
+}
+.dish .dishPrice {
+  font-variant-numeric: tabular-nums;
+  color: var(--leaf);
+  margin-top: 6px;
+}
 .history,
 .lines {
   flex: 1;

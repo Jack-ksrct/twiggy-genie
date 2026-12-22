@@ -89,7 +89,7 @@ if (minutes >= 600 && minutes < 1378) {
   })
   const changed = await post('profile', {
     version: first.version,
-    profile: { ...revised.profile, diet: 'nonveg' },
+    profile: { ...revised.profile, diet: 'all' },
   })
   assert.deepEqual(changed.cart.items, first.items)
   const turn = await post('turn', { text: 'Add Rasmalai from Dosa Junction 7' })
@@ -118,7 +118,39 @@ if (minutes >= 600 && minutes < 1378) {
   const cleared = await post('reset', { version: restored.cart.version })
   assert.deepEqual(cleared.cart.items, [])
   assert.deepEqual(cleared.drafts, [])
-  assert.equal(cleared.profile.diet, 'nonveg')
+  assert.equal(cleared.profile.diet, 'all')
   console.log('Web preferences, named restaurant search and switching passed')
+}
+// Chennai's R120 is open 18:00–02:00 IST. The backend suite uses a fixed clock.
+if (minutes >= 1080 || minutes < 118) {
+  const current = await post('me')
+  await post('profile', {
+    version: current.cart.version,
+    profile: { city: 'Chennai', diet: 'nonveg', budget: 5000, allergens: [] },
+  })
+  const search = await post('turn', { text: 'Spicy food under ₹300' })
+  assert.ok(search.picks?.length)
+  assert.ok(
+    search.picks.every(
+      (d) =>
+        d.veg_type === 'nonveg' && d.spice_level >= 4 && d.total_paise < 30000,
+    ),
+  )
+  const line = { restaurant_id: 'R120', dish_id: 'D2991', quantity: 1 }
+  const cart = await post('add_to_cart', line)
+  assert.equal(cart.total_paise, 21320)
+  const edit = { version: cart.version, items: [{ ...line, quantity: 2 }] }
+  await post('edit', edit, 400)
+  assert.equal((await post('me')).cart.total_paise, 21320)
+  const accepted = await post('edit', { ...edit, approved_total_paise: 40640 })
+  assert.equal(accepted.total_paise, 40640)
+  const next = await post('add_to_cart', line)
+  assert.equal(next.total_paise, 59960)
+  assert.equal(next.limits.cap, 29999)
+  assert.deepEqual(next.limits.profile_budget_for, ['R120'])
+  const account = await post('me')
+  assert.equal(account.profile.budget, 5000)
+  assert.equal(account.orders.length, 0)
+  console.log('Web Non-veg and single restaurant budget approval passed')
 }
 await post('logout')

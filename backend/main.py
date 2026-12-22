@@ -175,6 +175,9 @@ class Limits(Input):
 @app.put("/api/limits")
 def restrict(body: Limits, s=Depends(current, scope="function")):
     new = body.model_dump(exclude_none=True)
+    # A newly stated search budget starts a fresh decision for every restaurant.
+    if "cap" in new:
+        s.limits.pop("profile_budget_for", None)
     try:
         new["avoid"] = sorted(set(s.limits.get("avoid", [])) | exclusions(new["avoid"]))
     except ValueError:
@@ -280,6 +283,17 @@ class Line(Input):
 
 class CartEdit(Revision):
     items: list[Line]
+    approved_total_paise: int | None = Field(default=None, gt=0)
+
+
+def forget_budget_choice(s, restaurant_id):
+    remaining = [
+        key for key in s.limits.get("profile_budget_for", []) if key != restaurant_id
+    ]
+    if remaining:
+        s.limits["profile_budget_for"] = remaining
+    else:
+        s.limits.pop("profile_budget_for", None)
 
 
 def snapshot(s, cart):
@@ -292,7 +306,13 @@ def snapshot(s, cart):
         if not eligible(item, s.profile):
             result["conflicts"].append("RESTRICTED")
             break
-    if result["total_paise"] > s.limits.get("cap", float("inf")):
+    if (
+        result["items"]
+        and result["total_paise"] > s.limits.get("cap", float("inf"))
+        and result["items"][0]["restaurant_id"]
+        not in s.limits.get("profile_budget_for", [])
+        and "BUDGET_EXCEEDED" not in result["conflicts"]
+    ):
         result["conflicts"].append("BUDGET_EXCEEDED")
     return dict(
         result,
@@ -316,8 +336,10 @@ def view_cart(s=Depends(current, scope="function")):
 @app.put("/api/cart")
 def replace_cart(lines: list[Line] | CartEdit, s=Depends(current, scope="function")):
     with lock:
+        approved = None
         if isinstance(lines, CartEdit):
             lines.check(s)
+            approved = lines.approved_total_paise
             lines = lines.items
         cart = {}
         if len({line.restaurant_id for line in lines}) > 1:
@@ -333,6 +355,22 @@ def replace_cart(lines: list[Line] | CartEdit, s=Depends(current, scope="functio
             ):
                 raise HTTPException(422, "INVALID_LINE")
             cart[line.dish_id] = line.quantity
+        if approved is not None:
+            # Only lift the chat cap after the customer accepts this exact total.
+            # The profile, diet, availability, ETA and checkout checks still apply.
+            if (
+                not lines
+                or not s.base.budget
+                or approved > s.base.budget * 100 - int(s.base.exclusive)
+                or approved <= s.limits.get("cap", float("inf"))
+                or bill(cart, s.profile)["total_paise"] != approved
+            ):
+                raise HTTPException(409, "BILL_CHANGED")
+            choices = set(s.limits.get("profile_budget_for", []))
+            choices.add(lines[0].restaurant_id)
+            s.limits["profile_budget_for"] = sorted(choices)
+        if s.cart and not cart:
+            forget_budget_choice(s, dishes[next(iter(s.cart))]["restaurant_id"])
         result = snapshot(s, cart)
         # Allow removals even when another line still conflicts with new limits.
         reducing = (
@@ -368,6 +406,7 @@ class DraftChange(Revision):
     restaurant_id: str
     add: Line | None = None
     discard: bool = False
+    approved_total_paise: int | None = Field(default=None, gt=0)
 
 
 @app.post("/api/cart/draft")
@@ -382,22 +421,28 @@ def change_draft(body: DraftChange, s=Depends(current, scope="function")):
         raise HTTPException(409, "STALE_CART")
     if body.discard:
         del s.drafts[target]
+        forget_budget_choice(s, target)
         s.version += 1
         s.quote = None
     else:
         if active:
             s.drafts[active] = s.cart
         s.cart = s.drafts.pop(target, {})
+        candidate = s.cart.copy()
         if body.add:
-            add_to_cart(body.add, s)
-        else:
-            replace_cart(
-                [
-                    Line(restaurant_id=target, dish_id=k, quantity=q)
-                    for k, q in s.cart.items()
-                ],
-                s,
-            )
+            key = body.add.dish_id
+            candidate[key] = candidate.get(key, 0) + body.add.quantity
+            if candidate[key] > 99:
+                raise HTTPException(422, "QUANTITY_LIMIT")
+        edit = CartEdit(
+            version=body.version,
+            approved_total_paise=body.approved_total_paise,
+            items=[
+                Line(restaurant_id=target, dish_id=k, quantity=q)
+                for k, q in candidate.items()
+            ],
+        )
+        replace_cart(edit, s)
     return me(s)
 
 
@@ -652,6 +697,7 @@ def checkout(s, key, extra):
         (order_id, s.owner, key, Jsonb(q["receipt"]), instant, instant + 10),
     )
     store.event(db, order_id, None, "PLACED")
+    forget_budget_choice(s, q["receipt"]["items"][0]["restaurant_id"])
     s.cart = {}
     if not s.drafts:
         s.limits = {}

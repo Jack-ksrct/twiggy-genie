@@ -110,6 +110,119 @@ class GuardrailTests(unittest.TestCase):
     def state(self):
         return client.get("/api/me", headers=self.a).json()
 
+    def test_chennai_nonveg_filters_both_menu_and_cart(self):
+        self.a = login(city="Chennai", diet="nonveg", budget=5000)
+        client.put("/api/limits", headers=self.a, json={"cap": 29999})
+        menu = client.get("/api/restaurants/R120/menu", headers=self.a).json()
+        self.assertIn("D2991", [item["id"] for item in menu])
+        self.assertEqual({item["veg_type"] for item in menu}, {"nonveg"})
+        for key in ["D2985", "D2990"]:
+            response = client.post(
+                "/api/cart",
+                headers=self.a,
+                json={"restaurant_id": "R120", "dish_id": key, "quantity": 1},
+            )
+            self.assertEqual(response.status_code, 409)
+        self.assertFalse(self.state()["cart"]["items"])
+
+    def test_chat_budget_approval_only_lifts_the_selected_restaurant(self):
+        self.a = login(city="Chennai", diet="nonveg", budget=5000)
+        client.put("/api/limits", headers=self.a, json={"cap": 29999})
+        dish = {"restaurant_id": "R120", "dish_id": "D2991", "quantity": 1}
+        first = client.post("/api/cart", headers=self.a, json=dish).json()
+        self.assertEqual(first["total_paise"], 21320)
+        quote = client.post("/api/preview", headers=self.a).json()
+        self.assertEqual(
+            client.post("/api/cart", headers=self.a, json=dish).status_code, 409
+        )
+        edit = {"version": first["version"], "items": [dict(dish, quantity=2)]}
+        for total in (None, 40639, 40641):
+            rejected = client.put(
+                "/api/cart", headers=self.a, json=dict(edit, approved_total_paise=total)
+            )
+            self.assertEqual(rejected.status_code, 409)
+            self.assertEqual(self.state()["cart"], first)
+        accepted = client.put(
+            "/api/cart", headers=self.a, json=dict(edit, approved_total_paise=40640)
+        ).json()
+        self.assertEqual(accepted["total_paise"], 40640)
+        self.assertEqual(accepted["limits"]["cap"], 29999)
+        self.assertEqual(accepted["limits"]["profile_budget_for"], ["R120"])
+        self.assertEqual(self.state()["profile"]["budget"], 5000)
+        self.assertEqual(self.state()["orders"], [])
+        self.assertEqual(
+            client.post(
+                "/api/approve",
+                headers=self.a,
+                json={"confirmation_id": quote["confirmation_id"]},
+            ).status_code,
+            409,
+        )
+        third = client.post("/api/cart", headers=self.a, json=dish).json()
+        self.assertEqual(third["total_paise"], 59960)
+        self.assertEqual(
+            client.post(
+                "/api/cart/draft",
+                headers=self.a,
+                json={
+                    "version": third["version"],
+                    "restaurant_id": "R060",
+                    "add": {"restaurant_id": "R060", "dish_id": "D1481", "quantity": 2},
+                },
+            ).status_code,
+            409,
+        )
+        self.assertEqual(self.state()["cart"], third)
+        self.assertEqual(
+            client.post(
+                "/api/cart", headers=self.a, json=dict(dish, quantity=30)
+            ).status_code,
+            409,
+        )
+        client.put("/api/limits", headers=self.a, json={"cap": 29999})
+        self.assertEqual(client.post("/api/preview", headers=self.a).status_code, 409)
+        self.assertNotIn("profile_budget_for", self.state()["limits"])
+
+    def test_budget_exception_cannot_override_profile_or_diet(self):
+        for key, budget in (("D2991", 400), ("D2985", 5000)):
+            self.a = login(city="Chennai", diet="nonveg", budget=budget)
+            client.put("/api/limits", headers=self.a, json={"cap": 29999})
+            before = self.state()
+            response = client.put(
+                "/api/cart",
+                headers=self.a,
+                json={
+                    "version": before["cart"]["version"],
+                    "approved_total_paise": 40640,
+                    "items": [{"restaurant_id": "R120", "dish_id": key, "quantity": 2}],
+                },
+            )
+            self.assertEqual(response.status_code, 409)
+            self.assertEqual(self.state(), before)
+
+    def test_chennai_vada_price_and_mixed_diet(self):
+        self.a = login(city="Chennai", diet="all", budget=5000)
+        cart = client.post(
+            "/api/cart",
+            headers=self.a,
+            json={"restaurant_id": "R090", "dish_id": "D2238", "quantity": 1},
+        ).json()
+        self.assertEqual(cart["items"][0]["name"], "Medu Vada (Special)")
+        self.assertEqual(
+            [cart[k + "_paise"] for k in ["subtotal", "tax", "delivery", "total"]],
+            [34100, 1705, 2000, 37805],
+        )
+        warning = client.put(
+            "/api/profile",
+            headers=self.a,
+            json={
+                "version": cart["version"],
+                "profile": dict(self.state()["profile"], diet="nonveg"),
+            },
+        ).json()
+        self.assertEqual([d["id"] for d in warning["incompatible"]], ["D2238"])
+        self.assertEqual(self.state()["cart"], cart)
+
     def switch(self, version, target="R007", dish="D0151", expected=200):
         args = dict(version=version, restaurant_id=target)
         if dish:
@@ -168,11 +281,11 @@ class GuardrailTests(unittest.TestCase):
         before = self.state()
         args = dict(
             version=before["cart"]["version"],
-            profile=dict(before["profile"], diet="nonveg", budget=600),
+            profile=dict(before["profile"], diet="all", budget=600),
         )
         result = client.put("/api/profile", headers=self.a, json=args).json()
         self.assertEqual(result["cart"]["items"], before["cart"]["items"])
-        self.assertEqual(result["profile"]["diet"], "nonveg")
+        self.assertEqual(result["profile"]["diet"], "all")
         self.assertEqual(
             client.post("/api/approve", headers=self.a, json=prior).status_code, 409
         )

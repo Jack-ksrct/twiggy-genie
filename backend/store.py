@@ -180,8 +180,9 @@ class Session:
     def profile(self):
         p = self.base.model_copy(deep=True)
         p.allergens = sorted(set(p.allergens + self.limits.get("avoid", [])))
-        diets = ["nonveg", "eggetarian", "veg", "jain"]
-        p.diet = max([p.diet, self.limits.get("diet", "nonveg")], key=diets.index)
+        diets = ["all", "nonveg", "eggetarian", "veg", "jain"]
+        if p.diet != "nonveg":
+            p.diet = max([p.diet, self.limits.get("diet", "all")], key=diets.index)
         eta = self.limits.get("eta")
         if eta:
             p.max_eta = min(p.max_eta or eta, eta)

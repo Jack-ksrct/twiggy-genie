@@ -17,6 +17,7 @@ export function restrictions(d, profile, expect) {
   const vegetarian = ['veg', 'jain'].includes(profile.diet)
   if (
     (vegetarian && d.veg_type !== 'veg') ||
+    (profile.diet === 'nonveg' && d.veg_type !== 'nonveg') ||
     (profile.diet === 'eggetarian' && d.veg_type === 'nonveg') ||
     (profile.diet === 'jain' &&
       (!d.jain_friendly || /\b(onion|garlic|potato|aloo)\b/i.test(d.name)))
