@@ -2,7 +2,7 @@
 
 **22 December 2026 · Local production build and Linux container · Simulated orders only**
 
-**Ready for a controlled demo deployment.** The [verified revision](https://github.com/Jack-ksrct/twiggy-genie/commit/bfcc72c58b243e8f194ec70417204f8e10d5e36c) passed the Linux checks. No unauthorized checkout or cross-account order access occurred in the tested paths. Public release still needs the host checks below, including the public URL and traffic controls. Use synthetic data for demonstrations. No public service was deployed.
+**Ready for a controlled demo deployment.** The [verified revision](https://github.com/Jack-ksrct/twiggy-genie/commit/69d2be673210a89b45114e56409a73f99502ad25) passed the Linux checks. No unauthorized checkout or cross-account order access occurred in the tested paths. Public release still needs the host checks below, including the public URL and traffic controls. Use synthetic data for demonstrations. No public service was deployed.
 
 ## Findings and changes
 
@@ -12,6 +12,7 @@
 | Installer | The initial audit of application requirements missed six distinct advisory IDs for pip 25.0.1 in the actual environment. | Upgraded to pip 26.3.1, fixed its wheel hash in both installers and audited the installed environment again. The follow-up audit reported no known vulnerabilities. |
 | Build inputs | Python pins lacked checksums, and base images and CI used moving references. | Both installers require approved wheel hashes. Node, Python and the CI PostgreSQL image use digest pins. The checkout action uses a full commit ID. |
 | Preference edits | A profile save discarded the chat and cart. An earlier tab could also replace a more recent edit. | The web form includes active diet and exclusions. The server checks the cart version and requires confirmation of the specific incompatible dishes before removal. A successful edit invalidates the previous bill. |
+| Meal filters and spending | Non-veg included vegetarian dishes. A search limit could block cart edits with repeated errors. | Search and cart checks now require the selected diet. The first edit above a lower search limit needs explicit approval for that restaurant. The server checks the exact proposed bill and cart version. The profile maximum and checkout approvals still apply. |
 | Switching restaurants | Suggestions were restricted to one menu and switching required removing all items. | The current user can save selections for other restaurants. Each switch is transactional and revokes the prior quote. Tests cover account isolation, stale edits, rejected additions and checkout of only the reviewed restaurant. |
 | Catalog integrity | Repeated setup trusted previously extracted menus after verifying only the ZIP. | Setup compares existing catalog JSON with the verified ZIP members. It stops on a mismatch and preserves the local file for review. |
 | Session separation | Web and public evaluation tokens shared one authentication scheme. | Separate scoped tokens now limit each channel to its own credentials. The private guest route stays behind the gateway. PostgreSQL checks the whole token digest and expiry. |
@@ -28,22 +29,24 @@ Reload open tabs after upgrading. Sessions that predate the separation of web an
 
 | Check | Evidence | Result |
 |---|---|---|
-| Python unit and PostgreSQL integration | test_api.py, test_commerce.py, test_security.py | 37 passed |
-| Gateway, browser policy and input handling | frontend/security.test.mjs | 17 passed |
-| Web session and chat | frontend/web-smoke.mjs | Signup, logout, login, Qwen, Hinglish, streaming, profile changes, restaurant search, saved selections and reset passed locally |
+| Python unit and PostgreSQL integration | test_api.py, test_commerce.py, test_security.py | 41 passed |
+| Gateway, browser policy and input handling | frontend/security.test.mjs | 19 passed |
+| Web session and chat | frontend/web-smoke.mjs | Signup, logout, login, Qwen, Hinglish, streaming, profile changes, restaurant search, saved selections, Non-veg filtering, restaurant-specific budget approval and reset passed locally |
 | MCP client | frontend/smoke.mjs | Eight tools discovered, cross-account checkout denied, duplicate retry returned the same receipt, cancellation passed |
 | Advisory checks | npm audit on frontend, runtime/deps and runtime/linux lockfiles | Zero reported findings |
 | Python package checks | pip check and pip-audit 2.10.1 | No broken requirements. No known advisories in the 39 pinned dependencies or installed Windows environment after the installer upgrade. |
 | Functional evaluation | [Structured report](eval-results.json) | 33 of 40 original tasks passed, 7 catalog conflicts verified, 0 detected constraint violations |
 | Alternative checkout | frontend/eval-controls.mjs | 7 of 7 follow-ups blocked before consent and completed after simulated approval |
 | Additional controls | frontend/eval-controls.mjs | R007 injection ignored and ₹2,180.90 bill required two approvals |
-| Linux amd64 | [GitHub Actions run](https://github.com/Jack-ksrct/twiggy-genie/actions/runs/51116479477) | Passed non-root startup, pip 26.3.1, PostgreSQL 17, Qwen, all 54 tests, the restaurant switching flow, MCP and the evaluation suite on one CPU under a 2 GiB memory limit. Memory at the final sample was 1.418 GiB. |
+| Linux amd64 | [GitHub Actions run](https://github.com/Jack-ksrct/twiggy-genie/actions/runs/51123445602) | Passed non-root startup, pip 26.3.1, PostgreSQL 17, Qwen, all 60 tests, restaurant switching, Non-veg and budget approval, MCP and the evaluation suite on one CPU under a 2 GiB memory limit. Memory at the final sample was 1.426 GiB. |
 
 Backend coverage includes password and session storage, logout and expiry, login throttling, ownership checks, malformed input, dietary exclusions, menu injection, spending and ETA boundaries, closed restaurants, stale previews, extra approval above ₹2,000, duplicate checkout, rollback after a simulated database error, and worker recovery. Tests use synthetic accounts.
 
 The gateway checks cover script nonces, frame and cache policy, same-origin JSON requests, absent and revoked sessions, generic input errors, a body size limit, and the route boundary between the public gateway and internal API.
 
-Browser verification on the local production build used a guest in Bengaluru. Changing diet kept the conversation and a ₹380.15 dosa. A second restaurant had its own ₹175.40 rasmalai bill. Returning to the first cart restored the original total. Adding a dairy exclusion prompted for removal of the saved rasmalai. Confirming removed only that item and withdrew the old checkout action. Reloading restored the updated profile and compatible cart. At a 375 × 740 viewport, a separate ₹116.60 active order excluded the saved ₹380.15 selection and could be declined. No payment was made.
+On the local production build a Chennai guest selected Non-veg and a ₹5,000 maximum. “Spicy food under ₹300” returned four non-veg options. A second serving of Kung Pao Chicken (Special) raised the proposed total from ₹213.20 to ₹406.40. Cancelling kept the original serving. After approval, a third serving brought the bill to ₹599.60 without another budget prompt. Checkout still required review. Stating a new budget reset the approval.
+
+An earlier Bengaluru browser check verified that switching restaurants kept a ₹380.15 dosa separate from a ₹175.40 rasmalai bill. Adding a dairy exclusion prompted for removal of the saved rasmalai. Confirming removed only that item and withdrew the old checkout action. Reloading restored the updated profile and compatible cart. At a 375 × 740 viewport, a separate ₹116.60 active order excluded the saved ₹380.15 selection and could be declined. No payment was made.
 
 The checkout tests follow the [OWASP transaction authorization guidance](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html) on invalidating an earlier approval when the transaction changes. The website checks exercise the simulated checkout with test accounts. They do not assess a payment processor or certify a hosted deployment.
 

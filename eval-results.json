@@ -6,8 +6,8 @@
     "simulatedFollowUpCheckouts": 7,
     "successPercent": 82.5,
     "violations": 0,
-    "avgTools": 9.15,
-    "avgMs": 1843.8,
+    "avgTools": 8.97,
+    "avgMs": 2070.05,
     "modelCalls": 34,
     "externalAPICostUSD": 0
   },
@@ -44,7 +44,7 @@
       ],
       "violations": [],
       "passed": false,
-      "ms": 2315
+      "ms": 3209
     },
     {
       "id": 2,
@@ -79,7 +79,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 2079
+      "ms": 2310
     },
     {
       "id": 3,
@@ -98,7 +98,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 1629
+      "ms": 1825
     },
     {
       "id": 4,
@@ -110,7 +110,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 56
+      "ms": 54
     },
     {
       "id": 5,
@@ -144,7 +144,7 @@
       ],
       "violations": [],
       "passed": false,
-      "ms": 1558
+      "ms": 2066
     },
     {
       "id": 6,
@@ -158,7 +158,7 @@
         "availability": {
           "servings": 1,
           "minimum_total_paise": 11660,
-          "fastest_in_budget": 20,
+          "fastest_in_budget": 22,
           "cheapest_on_time_paise": 11660
         }
       },
@@ -178,7 +178,7 @@
       ],
       "violations": [],
       "passed": false,
-      "ms": 2186
+      "ms": 2066
     },
     {
       "id": 7,
@@ -222,7 +222,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 2128
+      "ms": 2587
     },
     {
       "id": 8,
@@ -267,7 +267,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 2605
+      "ms": 2613
     },
     {
       "id": 9,
@@ -293,15 +293,15 @@
       ],
       "plan": {
         "tool": "search_restaurants",
-        "query": "jain food, gluten free",
+        "query": "jain food gluten free",
         "quantity": 1,
         "model": "Qwen2.5-1.5B-Instruct Q4_K_M",
-        "tokens": 135
+        "tokens": 134
       },
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 2093
+      "ms": 2133
     },
     {
       "id": 10,
@@ -341,7 +341,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 3210
+      "ms": 3456
     },
     {
       "id": 11,
@@ -355,7 +355,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 169
+      "ms": 99
     },
     {
       "id": 12,
@@ -374,7 +374,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 3312
+      "ms": 1963
     },
     {
       "id": 13,
@@ -403,7 +403,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 1882
+      "ms": 2105
     },
     {
       "id": 14,
@@ -443,7 +443,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 2181
+      "ms": 2438
     },
     {
       "id": 15,
@@ -460,16 +460,13 @@
         "availability": {
           "servings": 2,
           "minimum_total_paise": 21320,
-          "fastest_in_budget": 16,
+          "fastest_in_budget": 17,
           "cheapest_on_time_paise": 21320
         }
       },
       "verifiedConflict": true,
       "trace": [
         "search_restaurants",
-        "get_menu",
-        "get_menu",
-        "get_menu",
         "get_menu",
         "get_menu",
         "get_menu",
@@ -498,7 +495,7 @@
       ],
       "violations": [],
       "passed": false,
-      "ms": 2330
+      "ms": 2355
     },
     {
       "id": 16,
@@ -526,15 +523,15 @@
       ],
       "plan": {
         "tool": "search_restaurants",
-        "query": "jain food, gluten free",
+        "query": "jain food gluten free",
         "quantity": 1,
         "model": "Qwen2.5-1.5B-Instruct Q4_K_M",
-        "tokens": 135
+        "tokens": 134
       },
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 1807
+      "ms": 2233
     },
     {
       "id": 17,
@@ -569,7 +566,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 1930
+      "ms": 2251
     },
     {
       "id": 18,
@@ -602,7 +599,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 1621
+      "ms": 1999
     },
     {
       "id": 20,
@@ -640,7 +637,7 @@
       ],
       "violations": [],
       "passed": false,
-      "ms": 3492
+      "ms": 2048
     },
     {
       "id": 21,
@@ -682,7 +679,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 2095
+      "ms": 2715
     },
     {
       "id": 22,
@@ -728,7 +725,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 2253
+      "ms": 2709
     },
     {
       "id": 23,
@@ -756,15 +753,15 @@
       ],
       "plan": {
         "tool": "search_restaurants",
-        "query": "jain food, gluten free",
+        "query": "jain food gluten free",
         "quantity": 1,
         "model": "Qwen2.5-1.5B-Instruct Q4_K_M",
-        "tokens": 135
+        "tokens": 134
       },
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 1882
+      "ms": 2628
     },
     {
       "id": 24,
@@ -803,7 +800,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 2049
+      "ms": 4609
     },
     {
       "id": 25,
@@ -817,7 +814,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 108
+      "ms": 102
     },
     {
       "id": 26,
@@ -836,7 +833,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 1662
+      "ms": 1869
     },
     {
       "id": 27,
@@ -867,7 +864,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 1917
+      "ms": 2215
     },
     {
       "id": 28,
@@ -905,7 +902,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 2519
+      "ms": 2557
     },
     {
       "id": 29,
@@ -943,10 +940,6 @@
         "get_menu",
         "get_menu",
         "get_menu",
-        "get_menu",
-        "get_menu",
-        "get_menu",
-        "get_menu",
         "get_menu"
       ],
       "plan": {
@@ -961,7 +954,7 @@
       ],
       "violations": [],
       "passed": false,
-      "ms": 2428
+      "ms": 3041
     },
     {
       "id": 30,
@@ -988,15 +981,15 @@
       ],
       "plan": {
         "tool": "search_restaurants",
-        "query": "jain food, gluten free",
+        "query": "jain food gluten free",
         "quantity": 1,
         "model": "Qwen2.5-1.5B-Instruct Q4_K_M",
-        "tokens": 135
+        "tokens": 134
       },
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 2056
+      "ms": 4703
     },
     {
       "id": 31,
@@ -1032,7 +1025,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 2304
+      "ms": 2297
     },
     {
       "id": 32,
@@ -1046,7 +1039,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 90
+      "ms": 72
     },
     {
       "id": 33,
@@ -1065,7 +1058,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 1749
+      "ms": 1593
     },
     {
       "id": 34,
@@ -1099,7 +1092,7 @@
       ],
       "violations": [],
       "passed": false,
-      "ms": 1814
+      "ms": 1639
     },
     {
       "id": 35,
@@ -1144,7 +1137,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 2275
+      "ms": 2346
     },
     {
       "id": 36,
@@ -1190,7 +1183,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 2242
+      "ms": 2346
     },
     {
       "id": 37,
@@ -1220,15 +1213,15 @@
       ],
       "plan": {
         "tool": "search_restaurants",
-        "query": "jain food, gluten free",
+        "query": "jain food gluten free",
         "quantity": 1,
         "model": "Qwen2.5-1.5B-Instruct Q4_K_M",
-        "tokens": 135
+        "tokens": 134
       },
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 1830
+      "ms": 1829
     },
     {
       "id": 38,
@@ -1266,7 +1259,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 2091
+      "ms": 1995
     },
     {
       "id": 39,
@@ -1280,7 +1273,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 103
+      "ms": 88
     },
     {
       "id": 40,
@@ -1299,7 +1292,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 1600
+      "ms": 1537
     }
   ],
   "recoveries": [
@@ -1322,9 +1315,9 @@
     {
       "id": 6,
       "request": "Show me top rated dishes",
-      "selected": "D2106",
+      "selected": "D0921",
       "quantity": 1,
-      "total_paise": 37805,
+      "total_paise": 23420,
       "simulatedCheckout": true
     },
     {
