@@ -31,6 +31,7 @@ import {
   money,
   line,
   api,
+  openSession,
   rank,
   matches,
 } from './agent.mjs'
@@ -421,7 +422,7 @@ export default function Page() {
   }
   function reset(p) {
     run(async () => {
-      if (!sessionTag) return load(await api('', 'guest', defaults))
+      if (!sessionTag) return load(await openSession(navigator.locks))
       await call('profile', p)
       load(await call('me'))
     })
@@ -436,13 +437,12 @@ export default function Page() {
   useEffect(() => {
     if (init.current) return
     init.current = true
-    sessionStorage.removeItem('twiggy')
-    call('me')
+    try {
+      sessionStorage.removeItem('twiggy')
+    } catch {}
+    openSession(navigator.locks)
       .then(load)
-      .catch((e) => {
-        if (/Unauthorized|expired token/.test(e.message)) reset(defaults)
-        else say('Connection failed. Reload to retry.')
-      })
+      .catch(() => say('Connection failed. Start a new chat to retry.'))
   }, [])
   useEffect(() => {
     if (scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight
@@ -776,7 +776,7 @@ export default function Page() {
           {count}
         </button>
         <button
-          disabled={busy}
+          disabled={busy || !sessionTag}
           className="account"
           onClick={() => {
             setAccount(true)

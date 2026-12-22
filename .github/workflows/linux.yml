@@ -7,6 +7,7 @@ on:
       - Dockerfile
       - .dockerignore
       - .github/workflows/linux.yml
+      - 'test_*.py'
       - backend/**
       - frontend/**
       - runtime/**
@@ -46,6 +47,13 @@ jobs:
             sleep 2
           done
           exit 1
+      - name: Run backend regression tests in a dedicated database
+        run: |
+          docker exec pg createdb -U twiggy twiggy_test
+          for file in test_*.py; do
+            docker cp "$file" twiggy:/srv/twiggy/
+          done
+          docker exec -e DATABASE_URL= -e TWIGGY_TEST_URL="${DATABASE_URL%/*}/twiggy_test" twiggy python -m unittest
       - name: Exercise the gateway, Qwen, sessions and MCP
         run: |
           docker cp frontend/security.test.mjs twiggy:/srv/twiggy/frontend/

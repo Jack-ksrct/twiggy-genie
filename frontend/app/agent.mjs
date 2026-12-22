@@ -68,6 +68,20 @@ export async function api(sessionTag, name, args, onRow) {
   }
 }
 
+export function openSession(locks, request = api) {
+  // Tabs on the same origin share one cookie. Re-check it inside the lock
+  // before creating a guest, including immediately after sign-out.
+  const restore = async () => {
+    try {
+      return await request('', 'me')
+    } catch (error) {
+      if (!/Unauthorized|expired token/.test(error.message)) throw error
+      return request('', 'guest', defaults)
+    }
+  }
+  return locks ? locks.request('twiggy-session', restore) : restore()
+}
+
 export function parse(text, previous) {
   const t = text.toLowerCase()
   const limit = t.match(

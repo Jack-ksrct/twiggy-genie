@@ -13,13 +13,11 @@ from test_api import IST, api, client, login
 class CommerceTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        if (
-            os.environ.get("DATABASE_URL")
-            or os.environ.get("TWIGGY_DB") != "twiggy_test"
+        if os.environ.get("TWIGGY_DB") != "twiggy_test" or (
+            os.getenv("DATABASE_URL")
+            and os.getenv("DATABASE_URL") != os.getenv("TWIGGY_TEST_URL")
         ):
-            raise unittest.SkipTest(
-                "These tests require the local twiggy_test database"
-            )
+            raise RuntimeError("These tests require an isolated twiggy_test database")
         with api.store.database().connection() as db:
             if db.execute("select current_database()").fetchone()[0] != "twiggy_test":
                 raise RuntimeError("Wrong database for commerce tests")

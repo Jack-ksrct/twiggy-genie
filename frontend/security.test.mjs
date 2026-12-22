@@ -1,12 +1,46 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { parse } from './app/agent.mjs'
+import { openSession, parse } from './app/agent.mjs'
 
 // Keep this suite entirely on the local gateway. No external hosts or real accounts.
 const origin = 'http://127.0.0.1:8080'
 // In the image, simulate the Origin sent by the TLS-terminating host.
 const secure = process.env.COOKIE_SECURE === '1'
 const browserOrigin = secure ? 'https://127.0.0.1:8080' : origin
+
+test('two tabs opening after logout share one new guest session', async () => {
+  let queue = Promise.resolve(),
+    guests = 0,
+    session
+  const locks = {
+    request: (name, fn) => {
+      assert.equal(name, 'twiggy-session')
+      queue = queue.then(fn)
+      return queue
+    },
+  }
+  const request = async (_, name) => {
+    if (name === 'me') {
+      if (!session) throw Error('Unauthorized')
+      return session
+    }
+    assert.equal(name, 'guest')
+    session = { sessionTag: 'guest-' + ++guests }
+    return session
+  }
+  const [a, b] = await Promise.all([
+    openSession(locks, request),
+    openSession(locks, request),
+  ])
+  assert.deepEqual(a, b)
+  assert.equal(guests, 1)
+  await assert.rejects(
+    openSession(undefined, async () => {
+      throw Error('Offline')
+    }),
+    /Offline/,
+  )
+})
 
 function send(body, headers = {}) {
   return fetch(origin + '/api/genie', {
