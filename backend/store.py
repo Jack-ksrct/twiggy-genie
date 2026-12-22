@@ -1,7 +1,7 @@
 import hashlib
 import os
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from secrets import token_urlsafe
 from threading import BoundedSemaphore
@@ -26,6 +26,7 @@ create table if not exists tokens(
  digest text primary key, owner text references accounts not null,
  expires timestamptz not null);
 alter table accounts add column if not exists created_at timestamptz not null default now();
+alter table accounts add column if not exists saved_drafts jsonb not null default '{}';
 create index if not exists guest_retention_idx on accounts(created_at) where email is null;
 create index if not exists token_owner_idx on tokens(owner);
 create table if not exists auth_windows(
@@ -173,6 +174,7 @@ class Session:
     cart: dict
     version: int
     quote: dict | None
+    drafts: dict = field(default_factory=dict)
 
     @property
     def profile(self):
@@ -202,21 +204,24 @@ def owner_for(db, token, audience="web"):
 def transaction(token, audience="web"):
     with database().connection() as db:
         owner = owner_for(db, token, audience)
-        email, profile, limits, cart, version, quote = db.execute(
-            "select email,profile,constraints_json,cart,version,active_quote from accounts where id=%s for update",
+        email, profile, limits, cart, version, quote, drafts = db.execute(
+            "select email,profile,constraints_json,cart,version,active_quote,saved_drafts from accounts where id=%s for update",
             (owner,),
         ).fetchone()
-        s = Session(db, owner, email, Profile(**profile), limits, cart, version, quote)
+        s = Session(
+            db, owner, email, Profile(**profile), limits, cart, version, quote, drafts
+        )
         yield s
         db.execute(
             """update accounts set profile=%s,constraints_json=%s,cart=%s,version=%s,
-                      active_quote=%s where id=%s""",
+                      active_quote=%s,saved_drafts=%s where id=%s""",
             (
                 Jsonb(s.base.model_dump()),
                 Jsonb(s.limits),
                 Jsonb(s.cart),
                 s.version,
                 Jsonb(s.quote) if s.quote else None,
+                Jsonb(s.drafts),
                 owner,
             ),
         )
@@ -276,15 +281,21 @@ def advance(db, key, owner=None, cancel=False):
 
 
 def purge_expired_guests(db):
-    owners = [row[0] for row in db.execute("""
+    owners = [
+        row[0]
+        for row in db.execute("""
         select id from accounts a
         where email is null and created_at <= now() - interval '24 hours'
           and not exists (select 1 from tokens where owner=a.id and expires > now())
           and not exists (select 1 from orders where owner=a.id and next_due is not null)
         order by created_at limit 50 for update of a skip locked
-    """).fetchall()]
+    """).fetchall()
+    ]
     if owners:
-        db.execute("delete from order_events where order_id in (select id from orders where owner=any(%s))", (owners,))
+        db.execute(
+            "delete from order_events where order_id in (select id from orders where owner=any(%s))",
+            (owners,),
+        )
         db.execute("delete from orders where owner=any(%s)", (owners,))
         db.execute("delete from approvals where owner=any(%s)", (owners,))
         db.execute("delete from tokens where owner=any(%s)", (owners,))

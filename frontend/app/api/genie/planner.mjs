@@ -1,5 +1,11 @@
 import { connect, rest } from './client.mjs'
-import { exclusionClarification, parse, rank, line, money } from '../../agent.mjs'
+import {
+  exclusionClarification,
+  parse,
+  rank,
+  line,
+  money,
+} from '../../agent.mjs'
 
 export async function invoke(client, name, args = {}) {
   const r = await client.callTool({ name, arguments: args })
@@ -29,7 +35,8 @@ export async function runTurn(auth, text, emit = () => {}) {
   if (typeof text !== 'string' || !text.trim() || text.length > 500)
     throw Error('Invalid request')
   const clarification = exclusionClarification(text)
-  if (clarification) return { kind: 'refuse', message: clarification, trace: [] }
+  if (clarification)
+    return { kind: 'refuse', message: clarification, trace: [] }
   const trace = []
   const t = text
     .toLowerCase()
@@ -58,11 +65,14 @@ export async function runTurn(auth, text, emit = () => {}) {
       const cart = await call('view_cart')
       if (cart.items.length !== 1)
         return done('clarify', 'Which dish should I change?')
-      const q = Number(t.split(' ').pop()) || (/two/.test(t) ? 2 : 3)
+      const term = t.split(' ').pop()
+      const q = { two: 2, three: 3 }[term] ?? Number(term)
+      if (q < 1 || q > 99)
+        return done('clarify', 'Please choose between 1 and 99 servings.')
       const updated = await rest(
         '/api/cart',
         'PUT',
-        [line(cart.items[0], q)],
+        { version: cart.version, items: [line(cart.items[0], q)] },
         auth,
       )
       return done('edit', 'Updated your cart.', { cart: updated })
@@ -125,18 +135,23 @@ export async function runTurn(auth, text, emit = () => {}) {
         { limits },
       )
     const explicit = t.match(
-      /(?:order|get|add|give me)\s+(\d+)\b|\bfor (two|three|\d+)\b/,
+      /(?:order|get|add|give me)\s+(one|two|three|\d+)\b|\bfor (two|three|\d+)\b/,
     )
-    const q = explicit
-      ? Number(explicit[1] || explicit[2]) || { two: 2, three: 3 }[explicit[2]]
-      : 1
+    const amount = explicit?.[1] || explicit?.[2] || 'one'
+    const q = { one: 1, two: 2, three: 3 }[amount] ?? Number(amount)
     if (!q || q > 99)
       return done(
         'clarify',
         'How many servings between 1 and 99 would you like?',
         { limits },
       )
-    const named = t.match(/\bfrom (.+?)(?:,|$)/)?.[1]
+    const request = t
+      .replace(
+        /\b(?:from (?:an? )?|at (?:an? )?)?(?:another|different|other) restaurants?\b/g,
+        '',
+      )
+      .trim()
+    const named = request.match(/\bfrom (.+?)(?:,|$)/)?.[1]?.trim()
     const { restaurants, availability } = await call(
       'search_restaurants',
       me.cart.items.length ? {} : { explain_servings: q },
@@ -206,10 +221,12 @@ export async function runTurn(auth, text, emit = () => {}) {
         { limits },
       )
     }
+    const current = me.cart.items[0]?.restaurant_id
+    const otherOnly = /\b(?:another|different|other) restaurants?\b/.test(t)
     const active = restaurants.filter(
       (r) =>
         (!named || r.name.toLowerCase() === named) &&
-        (!me.cart.items.length || me.cart.items[0].restaurant_id === r.id),
+        (!otherOnly || r.id !== current),
     )
     if (named && !active.length) {
       return conflict(
@@ -231,9 +248,10 @@ export async function runTurn(auth, text, emit = () => {}) {
       )
       rows.push(...batch.flat())
     }
-    const query = named
-      ? ''
-      : t.replace(/biryanis/g, 'biryani').replace(/dessert\b/g, 'desserts')
+    const query = request
+      .replace(/\bfrom [^,]+/, '')
+      .replace(/\b(biryani|dosa|roll|paratha|idli|thali)s\b/g, '$1')
+      .replace(/dessert\b/g, 'desserts')
     const required =
       query.match(
         /\b(?:biryani|chicken|prawn|paneer|mutton|roll|dosa|rice|salad|noodles|brownie|paratha|idli|vada|thali|manchurian|bhaji)\b/g,
@@ -273,14 +291,31 @@ export async function runTurn(auth, text, emit = () => {}) {
     )
       return done('clarify', 'What kind of dish would you like?', { limits })
     ranked.sort((a, b) => relevance(b) - relevance(a))
-    const subtotal = me.cart.subtotal_paise || 0
+    const saved = new Map(
+      (me.drafts ?? []).map((b) => [b.items[0].restaurant_id, b]),
+    )
+    const separate = (d) =>
+      (current && d.restaurant_id !== current) || saved.has(d.restaurant_id)
     const picks = ranked
       .filter((d) => {
+        const subtotal =
+          (d.restaurant_id === current ? me.cart : saved.get(d.restaurant_id))
+            ?.subtotal_paise || 0
         const value = subtotal + d.price * 100 * q
         return value + value / 20 + 2000 <= cap
       })
-      .filter((d, i, a) => a.findIndex((x) => x.name === d.name) === i)
+      .filter(
+        (d, i, a) =>
+          a.findIndex(
+            (x) => x.name === d.name && x.restaurant_id === d.restaurant_id,
+          ) === i,
+      )
       .slice(0, 4)
+      .map((d) => ({
+        ...d,
+        servings: q,
+        total_paise: d.price * q * 105 + 2000,
+      }))
     if (!picks.length) {
       if (!me.cart.items.length && (dessert || required.length)) {
         // A fallback must be selected explicitly. Never substitute it in a draft.
@@ -334,6 +369,12 @@ export async function runTurn(auth, text, emit = () => {}) {
         t,
       )
     ) {
+      if (separate(picks[0]))
+        return done(
+          'suggest',
+          'Each restaurant has its own bill. Select a dish to switch restaurants and keep your other selections.',
+          { picks, limits },
+        )
       const cart = await call('add_to_cart', line(picks[0], q))
       const quote = await call('preview_order')
       return done(
@@ -346,7 +387,11 @@ export async function runTurn(auth, text, emit = () => {}) {
       'suggest',
       allergies.size
         ? 'These options passed the listed exclusions. Check ingredients with the restaurant.'
-        : 'Here are my picks. Each price includes tax and delivery for one serving.',
+        : 'Here are my picks. Prices include tax and delivery for ' +
+            (q === 1 ? 'one serving.' : q + ' servings.') +
+            (picks.some(separate)
+              ? ' Each restaurant checks out separately.'
+              : ''),
       { picks, limits },
     )
   } finally {

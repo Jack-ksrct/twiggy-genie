@@ -2,28 +2,60 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { exclusionClarification, openSession, parse } from './app/agent.mjs'
+import {
+  exclusionClarification,
+  mealPreferences,
+  openSession,
+  parse,
+} from './app/agent.mjs'
 import { runTurn } from './app/api/genie/planner.mjs'
 
 test('mixed allergy requests stop before model or account access', async () => {
-  for (const text of ['I am allergic to peanuts and sesame', 'avoid sesame, dairy', 'sesame-free and without eggs']) {
+  for (const text of [
+    'I am allergic to peanuts and sesame',
+    'avoid sesame, dairy',
+    'sesame-free and without eggs',
+  ]) {
     const result = await runTurn('', text)
     assert.equal(result.kind, 'refuse')
     assert.deepEqual(result.trace, [])
     assert.equal(result.message, exclusionClarification(text))
   }
-  assert.equal(exclusionClarification('I am allergic to peanuts and dairy'), null)
-  for (const text of ['jain food, gluten free', 'a vegetarian dinner without dairy under 350', 'no peanuts, I am vegetarian'])
+  assert.equal(
+    exclusionClarification('I am allergic to peanuts and dairy'),
+    null,
+  )
+  for (const text of [
+    'jain food, gluten free',
+    'a vegetarian dinner without dairy under 350',
+    'no peanuts, I am vegetarian',
+  ])
     assert.equal(exclusionClarification(text), null)
-  assert.deepEqual(parse('I am allergic to peanuts and dairy', {}).avoid, ['peanut', 'dairy'])
+  assert.deepEqual(parse('I am allergic to peanuts and dairy', {}).avoid, [
+    'peanut',
+    'dairy',
+  ])
 })
 
 test('hosted gateway rejects missing or insecure public origin at startup', () => {
-  const gateway = fileURLToPath(new URL('../runtime/gateway.mjs', import.meta.url))
-  for (const [secure, origin] of [['1', ''], ['1', 'http://example.test'], ['0', '']]) {
+  const gateway = fileURLToPath(
+    new URL('../runtime/gateway.mjs', import.meta.url),
+  )
+  for (const [secure, origin] of [
+    ['1', ''],
+    ['1', 'http://example.test'],
+    ['0', ''],
+  ]) {
     const result = spawnSync(process.execPath, [gateway], {
-      env: { ...process.env, PORT: '0', BIND_HOST: '0.0.0.0', COOKIE_SECURE: secure, PUBLIC_ORIGIN: origin },
-      timeout: 3000, encoding: 'utf8',
+      env: {
+        ...process.env,
+        PORT: '0',
+        BIND_HOST: '0.0.0.0',
+        COOKIE_SECURE: secure,
+        PUBLIC_ORIGIN: origin,
+      },
+      timeout: 3000,
+      encoding: 'utf8',
     })
     assert.equal(result.status, 1)
     assert.match(result.stderr, /Hosted gateway requires/)
@@ -216,6 +248,50 @@ test('foreign browser origins are denied on both public MCP routes', async () =>
     assert.equal(res.status, 403)
     assert.match(res.headers.get('cache-control'), /no-store/)
   }
+})
+
+test('the preferences form retains dietary restrictions from chat and profile', () => {
+  const base = { diet: 'veg', allergens: ['peanut'] }
+  assert.deepEqual(
+    mealPreferences(base, { diet: 'jain', avoid: ['peanut', 'soy'] }),
+    { diet: 'jain', allergens: ['peanut', 'soy'] },
+  )
+  assert.deepEqual(mealPreferences(base, { diet: 'nonveg' }), base)
+})
+
+test('a stale restaurant switch, edit or reset cannot overwrite updated preferences', async () => {
+  const res = await send({
+    name: 'guest',
+    args: { city: 'Delhi', diet: 'veg' },
+  })
+  const cookie = res.headers.get('set-cookie').split(';')[0]
+  const { sessionTag, cart, profile } = await res.json()
+  const auth = { cookie, 'x-twiggy-session': sessionTag }
+  const version = cart.version
+  const result = await send(
+    {
+      name: 'profile',
+      args: { version, profile: { ...profile, diet: 'jain' } },
+    },
+    auth,
+  )
+  assert.equal(result.status, 200)
+  const saved = await result.json()
+  assert.equal(saved.profile.diet, 'jain')
+  for (const [name, args] of [
+    ['draft', { version, restaurant_id: 'R001' }],
+    ['edit', { version, items: [] }],
+    ['reset', { version }],
+    ['profile', { version, profile }],
+  ]) {
+    const stale = await send({ name, args }, auth)
+    assert.equal((await stale.json()).error, 'STALE_CART')
+    assert.equal((await send({ name, args }, { cookie })).status, 409)
+  }
+  const me = await (await send({ name: 'me' }, auth)).json()
+  assert.equal(me.profile.diet, 'jain')
+  assert.equal(me.cart.version, saved.cart.version)
+  assert.equal((await send({ name: 'logout' }, auth)).status, 200)
 })
 
 test('a streamed body is checked before being sent upstream', async () => {

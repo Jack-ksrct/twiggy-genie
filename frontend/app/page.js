@@ -29,6 +29,7 @@ import {
   defaults,
   exclusionClarification,
   diets,
+  mealPreferences,
   money,
   line,
   api,
@@ -221,14 +222,20 @@ function Account({ email, close, done, history, call }) {
   )
 }
 
-function Profile({ profile, close, save }) {
+function Profile({ profile, close, save, busy }) {
   const [p, set] = useState(profile)
+  const [incompatible, warn] = useState([])
   return (
     <MealDialog title="Meal preferences" close={close}>
       <form
+        onChange={() => warn([])}
         onSubmit={(e) => {
           e.preventDefault()
-          save(p)
+          save(
+            p,
+            incompatible.map((d) => d.id),
+            warn,
+          )
         }}
       >
         <div className="row">
@@ -329,14 +336,15 @@ function Profile({ profile, close, save }) {
                 key={a}
                 type="button"
                 aria-pressed={p.allergens.includes(a)}
-                onClick={() =>
+                onClick={() => {
+                  warn([])
                   set({
                     ...p,
                     allergens: p.allergens.includes(a)
                       ? p.allergens.filter((k) => k !== a)
                       : [...p.allergens, a],
                   })
-                }
+                }}
               >
                 {p.allergens.includes(a) && <Check size={14} />}
                 {a.replace('_', ' ')}
@@ -345,10 +353,22 @@ function Profile({ profile, close, save }) {
           </div>
         </fieldset>
         <p className="note">
-          Menus may omit allergens. Saving clears this chat and cart, but keeps
-          your order history.
+          Saving keeps your chat and compatible items. These settings replace
+          your chat filters, including any time and spice limits. Menus may omit
+          allergens.
         </p>
-        <button className="primary">Save preferences</button>
+        {!!incompatible.length && (
+          <p role="alert">
+            These dishes no longer match your diet, exclusions or city and will
+            be removed from your selections.{' '}
+            {incompatible.map((d) => d.name).join(', ')}.
+          </p>
+        )}
+        <button disabled={busy} className="primary">
+          {incompatible.length
+            ? 'Remove listed dishes and save'
+            : 'Save preferences'}
+        </button>
       </form>
     </MealDialog>
   )
@@ -357,6 +377,8 @@ function Profile({ profile, close, save }) {
 export default function Page() {
   const [profile, setProfile] = useState(defaults),
     [sessionTag, setSessionTag] = useState(''),
+    [drafts, setDrafts] = useState([]),
+    [pendingDish, setPendingDish] = useState(null),
     [cart, setCart] = useState(empty)
   const [messages, setMessages] = useState([]),
     [input, setInput] = useState(''),
@@ -381,16 +403,27 @@ export default function Page() {
       await fn()
     } catch (e) {
       const message = e.message
+      if (/STALE_CART|SWITCH_REQUIRED|ONE_RESTAURANT_ONLY/.test(message)) {
+        setModal(false)
+        sync(await call('me'))
+        return say(
+          'Your cart changed in another tab. I refreshed it. Please review it before trying again.',
+        )
+      }
       say(
-        /BUDGET/.test(message)
-          ? 'That would go over your budget. Try fewer servings or a cheaper dish.'
-          : /401|Unauthorized|expired token/.test(message)
-            ? 'Your session expired. Start a new chat to reconnect.'
-            : /PREVIEW_REQUIRED|BILL_CHANGED/.test(message)
-              ? 'That bill expired or changed. Please review the cart again.'
-              : /UNAVAILABLE|RESTRICTED/.test(message)
-                ? 'That dish is no longer available for your preferences.'
-                : 'I couldn’t complete that request. Please try again.',
+        /QUANTITY_LIMIT/.test(message)
+          ? 'Choose between 1 and 99 servings.'
+          : /ETA_EXCEEDED/.test(message)
+            ? 'That would arrive later than your time limit. Try a faster dish or edit preferences.'
+            : /BUDGET/.test(message)
+              ? 'That would go over your budget. Try fewer servings or a cheaper dish.'
+              : /401|Unauthorized|expired token/.test(message)
+                ? 'Your session expired. Start a new chat to reconnect.'
+                : /PREVIEW_REQUIRED|BILL_CHANGED/.test(message)
+                  ? 'That bill expired or changed. Please review the cart again.'
+                  : /UNAVAILABLE|RESTRICTED/.test(message)
+                    ? 'That dish is no longer available for your preferences.'
+                    : 'I couldn’t complete that request. Please try again.',
         { tools: message.slice(0, 150) },
       )
       setDrawer(false)
@@ -403,12 +436,17 @@ export default function Page() {
   const [email, setEmail] = useState(null),
     [account, setAccount] = useState(false),
     [history, setHistory] = useState([])
-  function load(me) {
+  function sync(me) {
     setProfile(me.profile)
+    setCart(me.cart)
+    setDrafts(me.drafts)
+    setFilters(me.limits)
+    setQuote(null)
+  }
+  function load(me) {
+    sync(me)
     setEmail(me.email)
     setSessionTag(me.sessionTag)
-    setCart(me.cart)
-    setFilters(me.limits)
     setHistory(me.orders)
     setOrder(
       me.orders.find((o) => !['CANCELLED', 'DELIVERED'].includes(o.status)) ||
@@ -421,12 +459,71 @@ export default function Page() {
     setInput('')
     setDrawer(false)
   }
-  function reset(p) {
+  function reset() {
     run(async () => {
       if (!sessionTag) return load(await openSession(navigator.locks))
-      await call('profile', p)
-      load(await call('me'))
+      if (
+        (cart.items.length || drafts.length) &&
+        !window.confirm(
+          'Clear this chat and all restaurant selections? Your saved preferences and orders will stay.',
+        )
+      )
+        return
+      load({ ...(await call('reset', { version: cart.version })), sessionTag })
     })
+  }
+  function savePreferences(p, remove, warn) {
+    run(async () => {
+      let result
+      try {
+        result = await call('profile', {
+          version: cart.version,
+          profile: p,
+          remove,
+        })
+      } catch (error) {
+        setModal(false)
+        throw error
+      }
+      if (result.incompatible) return warn(result.incompatible)
+      sync(result)
+      setModal(false)
+      setMessages((messages) =>
+        messages.map((m) => (m.picks ? { ...m, stale: true } : m)),
+      )
+      say(
+        'Preferences saved. I’ll use your new settings for this chat.' +
+          (remove.length ? ' I removed the listed dishes.' : '') +
+          (result.cart.conflicts.includes('BUDGET_EXCEEDED')
+            ? ' Your cart is above the new maximum. Reduce the quantities before checkout.'
+            : '') +
+          (result.cart.items.length
+            ? ' Review the updated bill before confirming.'
+            : ''),
+      )
+    })
+  }
+  async function switchDraft(restaurant_id, add, discard = false) {
+    setPendingDish(null)
+    const result = await call('draft', {
+      version: cart.version,
+      restaurant_id,
+      add,
+      discard,
+    })
+    sync(result)
+    say(
+      discard
+        ? 'Removed that saved selection.'
+        : 'Your active cart is now with ' +
+            result.cart.restaurant_name +
+            '. Its total is ' +
+            money(result.cart.total_paise) +
+            '.' +
+            (result.drafts.length
+              ? ' You can switch back under Saved for later.'
+              : ''),
+    )
   }
   useEffect(() => {
     const changed = (event) => {
@@ -474,6 +571,15 @@ export default function Page() {
     if (items.some((d) => !matches(d, f))) throw Error('RESTRICTED')
   }
   async function change(d, q, add = false) {
+    if (q > 99) throw Error('QUANTITY_LIMIT')
+    if (
+      add &&
+      (cart.items.some((x) => x.restaurant_id !== d.restaurant_id) ||
+        drafts.some((b) => b.items[0].restaurant_id === d.restaurant_id))
+    ) {
+      if (cart.items.length) return setPendingDish(d)
+      return switchDraft(d.restaurant_id, line(d, d.servings ?? 1))
+    }
     const items = cart.items.filter((x) => x.id !== d.id)
     if (q) items.push({ ...d, quantity: q })
     if (items.some((x) => x.restaurant_id !== d.restaurant_id))
@@ -483,10 +589,10 @@ export default function Page() {
     if (q) check(items)
     const c = add
       ? await call('add_to_cart', line(d, d.servings ?? 1))
-      : await call(
-          'edit',
-          items.map((x) => line(x, x.quantity)),
-        )
+      : await call('edit', {
+          version: cart.version,
+          items: items.map((x) => line(x, x.quantity)),
+        })
     setQuote(null)
     setCart(c)
     say(
@@ -533,9 +639,7 @@ export default function Page() {
       )
     }
     setOrder(result)
-    setQuote(null)
-    setCart(empty)
-    setFilters({})
+    sync(await call('me'))
     say('Your demo order is in. I’ll keep you posted here.', {
       tools: 'place_order',
     })
@@ -581,10 +685,10 @@ export default function Page() {
         item.id === swap.id ? { ...d, quantity: item.quantity } : item,
       )
       check(updated, { ...f, spice: undefined })
-      const c = await call(
-        'edit',
-        updated.map((x) => line(x, x.quantity)),
-      )
+      const c = await call('edit', {
+        version: cart.version,
+        items: updated.map((x) => line(x, x.quantity)),
+      })
       setCart(c)
       setFilters({ ...f, spice: undefined })
       return say(
@@ -614,6 +718,12 @@ export default function Page() {
       say(text, { user: true })
       const t = text.toLowerCase().replace(/[.!?]+$/, '')
       if (/^(yes|confirm|yes please|place order)$/.test(t)) return confirm()
+      if (
+        /^(?:(?:change|edit|update|set) (?:my )?)?(?:meal preferences?|food preferences?|preferences?|diet|allergens?|budget)(?: to .+)?$/.test(
+          t,
+        )
+      )
+        return setModal(true)
       if (quote) await call('decline')
       setQuote(null)
       const clarification = exclusionClarification(text)
@@ -635,6 +745,8 @@ export default function Page() {
         /^(?:make it|change to|set quantity to) (one|two|three|\d+)$/,
       )
       if (qty || /^remove /.test(t)) {
+        if (qty && Number(qty[1]) === 0)
+          return say('Choose 1 to 99 servings, or use Remove to delete a dish.')
         const choices = qty
           ? cart.items
           : cart.items.filter((d) =>
@@ -668,7 +780,7 @@ export default function Page() {
         const index =
           ({ first: 1, second: 2, third: 3, fourth: 4 }[choice[1]] ||
             Number(choice[1])) - 1
-        const d = messages.findLast((m) => m.picks)?.picks[index]
+        const d = messages.findLast((m) => m.picks && !m.stale)?.picks[index]
         if (!d) return say('Which meal would you like me to look up?')
         return change(
           d,
@@ -703,8 +815,7 @@ export default function Page() {
         trace: steps,
         order: tracked,
       } = response
-      if (limits) setFilters(limits)
-      if (updated) setCart(updated)
+      if (limits || updated) sync(await call('me'))
       if (tracked) setOrder(tracked)
       if (bill) setQuote(bill)
       const tools = [
@@ -727,6 +838,11 @@ export default function Page() {
   }
   const edit = (d, q) => run(() => change(d, q))
   const count = cart.items.reduce((s, d) => s + d.quantity, 0)
+  const totalCount = drafts.reduce(
+    (n, b) => n + b.items.reduce((s, d) => s + d.quantity, 0),
+    count,
+  )
+  const currentProfile = mealPreferences(profile, filters)
   const cityButton = (
     <button
       className="city"
@@ -741,14 +857,17 @@ export default function Page() {
   const preferences = (
     <button
       title="Edit meal preferences and delivery address"
+      aria-label="Edit meal preferences"
       className="prefs"
       disabled={busy || !sessionTag}
       onClick={() => setModal(true)}
     >
       <Leaf size={15} />
-      {diets[profile.diet]} <i /> ₹{profile.budget} max{' '}
-      {profile.allergens.length > 0 &&
-        ' · ' + profile.allergens.length + ' excluded'}
+      <span className="prefsLabel">Edit preferences</span>
+      {diets[currentProfile.diet]} <i />{' '}
+      {money(Math.min(profile.budget * 100, filters.cap ?? Infinity))} max{' '}
+      {currentProfile.allergens.length > 0 &&
+        ' · ' + currentProfile.allergens.length + ' excluded'}
       <SlidersHorizontal size={15} />
     </button>
   )
@@ -765,8 +884,8 @@ export default function Page() {
           disabled={busy}
           className="new"
           aria-label="New chat"
-          title="Clear chat and cart"
-          onClick={() => reset(profile)}
+          title="Clear chat and restaurant selections"
+          onClick={reset}
         >
           <Plus size={17} /> <span>New chat</span>
         </button>
@@ -776,7 +895,7 @@ export default function Page() {
           aria-label="Cart"
         >
           <ShoppingBag size={21} />
-          {count}
+          {totalCount}
         </button>
         <button
           disabled={busy || !sessionTag}
@@ -861,6 +980,11 @@ export default function Page() {
                             </button>
                           </div>
                         )}
+                        {m.stale && (
+                          <small>
+                            Earlier suggestions · Preferences changed
+                          </small>
+                        )}
                         {m.picks?.map((d) => (
                           <div className="dish" key={d.id}>
                             <div>
@@ -884,7 +1008,7 @@ export default function Page() {
                               </small>
                             </div>
                             <button
-                              disabled={busy}
+                              disabled={busy || m.stale}
                               aria-label={
                                 'Add ' +
                                 d.name +
@@ -991,7 +1115,7 @@ export default function Page() {
         <aside className={drawer ? 'open' : ''}>
           <div className="carthead">
             <ShoppingBag size={21} />
-            Your cart <span>{count}</span>
+            Your cart <span>{totalCount}</span>
             <button
               className="mobile"
               aria-label="Close cart"
@@ -1000,7 +1124,7 @@ export default function Page() {
               <X />
             </button>
           </div>
-          {!count ? (
+          {!totalCount ? (
             <div className="empty">
               <Tiffin />
               <h3>Your cart is empty</h3>
@@ -1011,6 +1135,18 @@ export default function Page() {
             </div>
           ) : (
             <div className="lines">
+              {count > 0 && (
+                <div className="kitchen">
+                  {cart.restaurant_name}
+                  <small>Active order · One restaurant per bill</small>
+                </div>
+              )}
+              {!!cart.conflicts?.length && (
+                <p className="cartWarning">
+                  This order doesn’t meet your current limits or availability.
+                  Edit preferences or remove items to continue.
+                </p>
+              )}
               {cart.items.map((d) => (
                 <div className="item" key={d.id}>
                   <strong>{d.name}</strong>
@@ -1044,13 +1180,64 @@ export default function Page() {
                   </div>
                 </div>
               ))}
+              {!!drafts.length && (
+                <section
+                  className="drafts"
+                  aria-label="Saved restaurant selections"
+                >
+                  <h3>Saved for later</h3>
+                  <small>Separate bills and delivery fees</small>
+                  {drafts.map((b) => {
+                    const id = b.items[0].restaurant_id
+                    return (
+                      <div className="saved" key={id}>
+                        <strong>{b.restaurant_name}</strong>
+                        <small>
+                          {b.items
+                            .map((d) => d.quantity + ' × ' + d.name)
+                            .join(', ')}
+                        </small>
+                        <div className="row">
+                          <span>
+                            {money(b.total_paise)} · ~{b.estimated_minutes} min
+                          </span>
+                          <button
+                            className="switch"
+                            disabled={busy}
+                            aria-label={'Switch to ' + b.restaurant_name}
+                            onClick={() => run(() => switchDraft(id))}
+                          >
+                            Switch
+                          </button>
+                          <button
+                            disabled={busy}
+                            aria-label={'Discard ' + b.restaurant_name}
+                            onClick={() => {
+                              if (
+                                window.confirm(
+                                  'Remove your saved items from ' +
+                                    b.restaurant_name +
+                                    '?',
+                                )
+                              )
+                                run(() => switchDraft(id, undefined, true))
+                            }}
+                          >
+                            <Trash2 size={15} />
+                          </button>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </section>
+              )}
             </div>
           )}
           <footer>
             <Bill cart={cart} />
             <button
               className="primary"
-              disabled={!count || busy}
+              disabled={!count || busy || !!cart.conflicts?.length}
               onClick={() => run(review)}
             >
               Review order <ArrowUpRight size={17} />
@@ -1068,7 +1255,46 @@ export default function Page() {
         />
       )}
       {modal && (
-        <Profile profile={profile} close={() => setModal(false)} save={reset} />
+        <Profile
+          profile={currentProfile}
+          close={() => setModal(false)}
+          save={savePreferences}
+          busy={busy}
+        />
+      )}
+      {pendingDish && (
+        <MealDialog
+          title="Switch restaurant"
+          close={() => setPendingDish(null)}
+        >
+          <h2>Switch restaurant?</h2>
+          <p>
+            I’ll save your items from <strong>{cart.restaurant_name}</strong>{' '}
+            and add {pendingDish.servings ?? 1} × {pendingDish.name} to your
+            selection from <strong>{pendingDish.r.name}</strong>.
+          </p>
+          <p className="note">
+            Each restaurant has its own bill, delivery fee and confirmation.
+            Switch back any time in your cart.
+          </p>
+          <button
+            className="primary"
+            disabled={busy}
+            onClick={() =>
+              run(() =>
+                switchDraft(
+                  pendingDish.restaurant_id,
+                  line(pendingDish, pendingDish.servings ?? 1),
+                ),
+              )
+            }
+          >
+            Save and switch
+          </button>
+          <button className="link" onClick={() => setPendingDish(null)}>
+            Keep current cart
+          </button>
+        </MealDialog>
       )}
     </>
   )
@@ -1079,7 +1305,8 @@ function Bill({ cart, detail }) {
     <div className="bill">
       {detail && (
         <strong>
-          <MapPin size={15} /> {cart.destination} · {cart.city}
+          <MapPin size={15} /> {cart.restaurant_name} · {cart.destination} ·{' '}
+          {cart.city}
         </strong>
       )}
       {detail &&

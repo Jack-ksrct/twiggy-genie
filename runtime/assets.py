@@ -33,8 +33,14 @@ if __name__ == "__main__":
     with zipfile.ZipFile(archive) as z:
         for name in ("restaurants", "dishes", "intents"):
             item = f"twiggy_genie_v1/{name}.json"
-            if not (root / "data" / item).exists():
+            destination = root / "data" / item
+            if not destination.exists():
                 z.extract(item, root / "data")
+            elif destination.read_bytes() != z.read(item):
+                raise RuntimeError(
+                    f"Local {item} differs from the verified dataset. "
+                    "Move the modified file aside before running setup again."
+                )
     if "--catalog-only" not in sys.argv:
         obtain(
             root / "runtime/model.gguf",

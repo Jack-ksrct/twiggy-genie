@@ -45,6 +45,7 @@ class Menu(TypedDict):
 
 class Bill(TypedDict):
     items: list[Dish]
+    restaurant_name: NotRequired[str | None]
     version: int
     subtotal_paise: int
     tax_paise: int

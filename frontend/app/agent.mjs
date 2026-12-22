@@ -18,6 +18,17 @@ export const diets = {
   eggetarian: 'Eggetarian',
   jain: 'Jain',
 }
+export function mealPreferences(profile, limits) {
+  const levels = ['nonveg', 'eggetarian', 'veg', 'jain']
+  return {
+    ...profile,
+    diet:
+      levels.indexOf(limits.diet) > levels.indexOf(profile.diet)
+        ? limits.diet
+        : profile.diet,
+    allergens: [...new Set([...profile.allergens, ...(limits.avoid || [])])],
+  }
+}
 export const money = (p) =>
   '₹' + (p % 100 ? (p / 100).toFixed(2) : String(p / 100))
 export const line = (d, q) => ({
@@ -84,7 +95,8 @@ export function openSession(locks, request = api) {
 
 const exclusions = {
   peanut: /peanuts?|groundnuts?|moongphali/,
-  tree_nut: /cashews?|kaju|tree[ _-]nuts?|almonds?|badam|walnuts?|pista(?:chios?)?/,
+  tree_nut:
+    /cashews?|kaju|tree[ _-]nuts?|almonds?|badam|walnuts?|pista(?:chios?)?/,
   egg: /\beggs?\b|omelette|\banda\b/,
   soy: /soy|soya|tofu/,
   gluten: /gluten|wheat|maida/,
@@ -92,28 +104,41 @@ const exclusions = {
   shellfish: /shellfish|prawns?|shrimp|crabs?|lobster/,
 }
 const knownExclusion = new RegExp(
-  '^(?:nuts?|' + Object.values(exclusions).map(re => re.source).join('|') + ')$',
+  '^(?:nuts?|' +
+    Object.values(exclusions)
+      .map((re) => re.source)
+      .join('|') +
+    ')$',
 )
 
 export function exclusionClarification(text) {
-  const t = text.trim().toLowerCase().replace(/[.!?]+$/, '')
+  const t = text
+    .trim()
+    .toLowerCase()
+    .replace(/[.!?]+$/, '')
   if (!/allerg|intoleran|\b(?:without|avoid|exclude|no)\s|\bfree\b/.test(t))
     return null
   // Only accept a complete list. Ambiguous prose goes back to the user
   // before any chat action can change preferences or select a meal.
-  const list = t.match(/\b(?:allergic to|intolerant to|no|without|avoid|exclude)\s+(.+)$/)
+  const list = t.match(
+    /\b(?:allergic to|intolerant to|no|without|avoid|exclude)\s+(.+)$/,
+  )
   if (list && !/allerg|intoleran|\bfree\b/.test(t.slice(0, list.index))) {
     const terms = list[1]
       .replace(/,\s*i am (?:vegetarian|vegan|jain)$/, '')
       .replace(/\s+(?:under|below|within)\s+[₹\d][\d,.]*(?:\s+minutes?)?$/, '')
       .split(/\s*(?:,\s*(?:and\b)?|\band\b|\bor\b|&)\s*/)
-    if (terms.every(term => knownExclusion.test(term))) return null
+    if (terms.every((term) => knownExclusion.test(term))) return null
   }
   // A standalone "gluten free" clause can follow a meal request.
   const clauses = t.split(/,\s*/)
   const free = clauses.pop().match(/^([\w -]+?)[ -]free$/)
-  if (free && knownExclusion.test(free[1]) &&
-      (clauses.length === 0 || /^(?:jain|vegetarian|veg) food$/.test(clauses.join(', '))))
+  if (
+    free &&
+    knownExclusion.test(free[1]) &&
+    (clauses.length === 0 ||
+      /^(?:jain|vegetarian|veg) food$/.test(clauses.join(', ')))
+  )
     return null
   return 'I can’t verify the full exclusion list. Please send it separately, such as “avoid peanuts and dairy”. The catalog covers peanuts, tree nuts, eggs, soy, gluten, dairy and shellfish. If an exclusion is outside that list, I can’t filter for it.'
 }
@@ -191,7 +216,7 @@ export function rank(rows, text, f) {
     .filter(
       (w) =>
         w.length > 2 &&
-        !/^(the|and|for|from|something|under|within|vegetarian|veg|spicy|mild|less|not|with|without|peanuts?|gluten|dairy|soy|nuts|egg|allergic|order|minutes?|mins?|want|show|find|some|food|near|meals?|light|nice|whatever|they|recommendations?|office|quick|fast|delivery|best|top|rated|dinner|lunch|breakfast|please|recommend|options?|that|arrives?|the|in|am|get|delivered|popular|budget|friendly|anything|surprise|than|below|jain|non|free|highly|rating|cheapest|cheap|today|craving|looking|can|you|get|give|avoid|more|make|two|one|servings?|dishes|what|good|around|time|fastest)$/.test(
+        !/^(the|and|for|from|something|under|within|vegetarian|veg|spicy|mild|less|not|with|without|peanuts?|gluten|dairy|soy|nuts|egg|allergic|order|add|minutes?|mins?|want|show|find|some|food|near|meals?|light|nice|whatever|they|recommendations?|office|quick|fast|delivery|best|top|rated|dinner|lunch|breakfast|please|recommend|options?|that|arrives?|the|in|am|get|delivered|popular|budget|friendly|anything|surprise|than|below|jain|non|free|highly|rating|cheapest|cheap|today|craving|looking|can|you|get|give|avoid|more|make|three|two|one|servings?|dishes|what|good|around|time|fastest)$/.test(
           w,
         ),
     )

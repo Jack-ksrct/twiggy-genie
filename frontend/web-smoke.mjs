@@ -72,4 +72,53 @@ assert.equal(result.limits.cap, 29999)
 assert.equal(result.limits.spice, 1)
 assert.ok(result.trace.includes('search_restaurants'))
 console.log('Web session, Qwen, streaming and Hinglish passed:', result.kind)
+const state = await post('me')
+const revised = await post('profile', {
+  version: state.cart.version,
+  profile: { city: 'Bengaluru', diet: 'veg', budget: 500, allergens: [] },
+})
+assert.deepEqual(revised.limits, {})
+assert.equal(revised.profile.city, 'Bengaluru')
+// Both fixtures are open 10:00–23:00 IST. Avoid crossing a closing boundary.
+const minutes = (Math.floor(Date.now() / 60000) + 330) % 1440
+if (minutes >= 600 && minutes < 1378) {
+  const first = await post('add_to_cart', {
+    restaurant_id: 'R001',
+    dish_id: 'D0001',
+    quantity: 1,
+  })
+  const changed = await post('profile', {
+    version: first.version,
+    profile: { ...revised.profile, diet: 'nonveg' },
+  })
+  assert.deepEqual(changed.cart.items, first.items)
+  const turn = await post('turn', { text: 'Add Rasmalai from Dosa Junction 7' })
+  assert.equal(turn.kind, 'suggest')
+  assert.ok(turn.picks.length)
+  assert.ok(
+    turn.picks.every(
+      (d) => d.restaurant_id === 'R007' && /rasmalai/i.test(d.name),
+    ),
+  )
+  const before = await post('me')
+  assert.deepEqual(before.cart.items, first.items)
+  const next = await post('draft', {
+    version: before.cart.version,
+    restaurant_id: 'R007',
+    add: { restaurant_id: 'R007', dish_id: turn.picks[0].id, quantity: 1 },
+  })
+  assert.deepEqual(next.drafts[0].items, first.items)
+  assert.equal(next.cart.items[0].name, turn.picks[0].name)
+  const restored = await post('draft', {
+    version: next.cart.version,
+    restaurant_id: 'R001',
+  })
+  assert.deepEqual(restored.cart.items, first.items)
+  assert.deepEqual(restored.drafts[0].items, next.cart.items)
+  const cleared = await post('reset', { version: restored.cart.version })
+  assert.deepEqual(cleared.cart.items, [])
+  assert.deepEqual(cleared.drafts, [])
+  assert.equal(cleared.profile.diet, 'nonveg')
+  console.log('Web preferences, named restaurant search and switching passed')
+}
 await post('logout')

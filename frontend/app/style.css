@@ -489,6 +489,69 @@ article .bill,
 .item .row {
   margin-top: 12px;
 }
+.kitchen,
+.drafts {
+  padding: 16px 22px;
+  overflow-wrap: anywhere;
+}
+.kitchen {
+  background: #eef5eb;
+  color: var(--leaf);
+  font-weight: 650;
+}
+.drafts {
+  background: #fbf7ef;
+  margin-top: 12px;
+}
+.kitchen small,
+.drafts small {
+  display: block;
+  font-weight: 400;
+  margin-top: 4px;
+  color: var(--muted);
+}
+.drafts h3 {
+  margin: 0;
+  font-size: 16px;
+}
+.saved {
+  border-top: 1px solid var(--line);
+  padding-top: 13px;
+  margin-top: 12px;
+  font-size: 14px;
+}
+.saved .row {
+  margin-top: 8px;
+  gap: 6px;
+  font-size: 13px;
+  flex-wrap: wrap;
+}
+.saved button {
+  min-width: 32px;
+  min-height: 36px;
+}
+.saved .switch {
+  color: var(--accent);
+  background: var(--soft);
+  padding: 7px 12px;
+  border-radius: 10px;
+  margin-left: auto;
+  font-weight: 600;
+}
+.cartWarning {
+  padding: 0 22px;
+  color: var(--accent);
+  font-size: 14px;
+}
+.prefsLabel {
+  font-weight: 650;
+  color: var(--leaf);
+}
+@media (max-width: 1100px) {
+  .prefsLabel {
+    display: none;
+  }
+}
 .actions {
   justify-content: flex-end;
 }

@@ -107,6 +107,116 @@ class GuardrailTests(unittest.TestCase):
             ]
         }
 
+    def state(self):
+        return client.get("/api/me", headers=self.a).json()
+
+    def switch(self, version, target="R007", dish="D0151", expected=200):
+        args = dict(version=version, restaurant_id=target)
+        if dish:
+            args["add"] = dict(restaurant_id=target, dish_id=dish, quantity=1)
+        response = client.post("/api/cart/draft", headers=self.a, json=args)
+        self.assertEqual(response.status_code, expected, response.text)
+        return response.json()
+
+    def test_switch_preserves_separate_totals_and_invalidates_previous_bill(self):
+        prior = self.quote()
+        first = self.state()["cart"]
+        second = self.switch(first["version"])
+        self.assertEqual(second["cart"]["total_paise"], 17540)
+        self.assertEqual(second["drafts"][0]["total_paise"], first["total_paise"])
+        self.assertEqual(
+            client.post("/api/approve", headers=self.a, json=prior).status_code, 409
+        )
+        other = client.get("/api/me", headers=self.b).json()
+        self.assertEqual(other["drafts"], [])
+        self.assertEqual(
+            client.post(
+                "/api/cart/draft",
+                headers=self.b,
+                json=dict(version=0, restaurant_id="R001"),
+            ).status_code,
+            409,
+        )
+        restored = self.switch(second["cart"]["version"], "R001", None)
+        self.assertEqual(restored["cart"]["items"], first["items"])
+        self.assertEqual(restored["drafts"][0]["items"], second["cart"]["items"])
+
+    def test_rejected_switch_and_stale_edits_preserve_all_selections(self):
+        self.quote()
+        before = self.state()
+        version = before["cart"]["version"]
+        self.switch(version, dish="D0001", expected=422)
+        self.assertEqual(self.state(), before)
+        after = self.switch(version)
+        self.switch(version, "R001", None, 409)
+        self.assertEqual(
+            client.put(
+                "/api/cart", headers=self.a, json={"items": [], "version": version}
+            ).status_code,
+            409,
+        )
+        self.assertEqual(
+            client.post(
+                "/api/chat/reset", headers=self.a, json={"version": version}
+            ).status_code,
+            409,
+        )
+        self.assertEqual(self.state(), after)
+
+    def test_preference_edit_keeps_compatible_items_and_requires_fresh_review(self):
+        prior = self.quote()
+        before = self.state()
+        args = dict(
+            version=before["cart"]["version"],
+            profile=dict(before["profile"], diet="nonveg", budget=600),
+        )
+        result = client.put("/api/profile", headers=self.a, json=args).json()
+        self.assertEqual(result["cart"]["items"], before["cart"]["items"])
+        self.assertEqual(result["profile"]["diet"], "nonveg")
+        self.assertEqual(
+            client.post("/api/approve", headers=self.a, json=prior).status_code, 409
+        )
+        self.assertEqual(
+            client.put("/api/profile", headers=self.a, json=args).status_code, 409
+        )
+
+    def test_diet_conflicts_need_specific_consent_across_drafts(self):
+        self.quote()
+        second = self.switch(self.state()["cart"]["version"])
+        before = self.switch(second["cart"]["version"], "R001", None)
+        args = dict(
+            version=before["cart"]["version"],
+            profile=dict(before["profile"], allergens=["dairy"]),
+        )
+        warning = client.put("/api/profile", headers=self.a, json=args).json()
+        self.assertEqual([d["id"] for d in warning["incompatible"]], ["D0151"])
+        self.assertEqual(self.state(), before)
+        result = client.put(
+            "/api/profile", headers=self.a, json=dict(args, remove=["D0151"])
+        ).json()
+        self.assertEqual(result["cart"]["items"], before["cart"]["items"])
+        self.assertEqual(result["drafts"], [])
+        self.switch(result["cart"]["version"], expected=409)
+        self.assertEqual(self.state(), result)
+
+    def test_checkout_only_consumes_the_reviewed_restaurant(self):
+        self.quote()
+        second = self.switch(self.state()["cart"]["version"])
+        quote = client.post("/api/preview", headers=self.a).json()
+        key = dict(confirmation_id=quote["confirmation_id"])
+        self.assertEqual(
+            client.post("/api/approve", headers=self.a, json=key).status_code, 200
+        )
+        order = client.post("/api/orders", headers=self.a, json=key).json()
+        self.assertEqual(order["receipt"]["items"], second["cart"]["items"])
+        state = self.state()
+        self.assertFalse(state["cart"]["items"])
+        saved = state["drafts"][0]["items"]
+        self.assertEqual(saved, second["drafts"][0]["items"])
+        restored = self.switch(state["cart"]["version"], "R001", None)
+        self.assertEqual(restored["cart"]["items"], saved)
+        self.assertFalse(restored["drafts"])
+
     def test_credentials(self):
         import secrets
 

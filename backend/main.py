@@ -108,18 +108,60 @@ def me(s=Depends(current, scope="function")):
         email=s.email,
         limits=s.limits,
         cart=snapshot(s, s.cart),
+        drafts=[snapshot(s, draft) for draft in s.drafts.values()],
         orders=orders,
     )
 
 
+class Revision(Input):
+    version: int = Field(ge=0)
+
+    def check(self, s):
+        if self.version != s.version:
+            raise HTTPException(409, "STALE_CART")
+
+
+class Preferences(Revision):
+    profile: Profile
+    remove: list[str] = Field(default_factory=list)
+
+
 @app.put("/api/profile")
-def update(profile: Profile, s=Depends(current, scope="function")):
-    s.base = store.clean(profile)
-    s.cart = {}
+def update(body: Preferences | Profile, s=Depends(current, scope="function")):
+    # Only the explicit preferences form can replace chat-level restrictions.
+    if isinstance(body, Preferences):
+        body.check(s)
+        profile, approved = body.profile, set(body.remove)
+    else:
+        profile, approved = body, set()
+    candidate = store.clean(profile)
+    removed = {
+        key
+        for cart in [s.cart, *s.drafts.values()]
+        for key in cart
+        if restaurants[dishes[key]["restaurant_id"]]["city"] != candidate.city
+        or not eligible(dishes[key], candidate)
+    }
+    if removed != approved:
+        return {"incompatible": [dishes[key] for key in sorted(removed)]}
+    s.base = candidate
+    for cart in [s.cart, *s.drafts.values()]:
+        for key in removed:
+            cart.pop(key, None)
+    s.drafts = {k: v for k, v in s.drafts.items() if v}
     s.limits = {}
     s.quote = None
     s.version += 1
-    return s.base
+    return me(s) if isinstance(body, Preferences) else s.base
+
+
+@app.post("/api/chat/reset")
+def reset_chat(body: Revision, s=Depends(current, scope="function")):
+    body.check(s)
+    s.cart, s.drafts, s.limits = {}, {}, {}
+    s.quote = None
+    s.version += 1
+    return me(s)
 
 
 class Limits(Input):
@@ -236,6 +278,10 @@ class Line(Input):
     quantity: int = Field(gt=0, le=99)
 
 
+class CartEdit(Revision):
+    items: list[Line]
+
+
 def snapshot(s, cart):
     result = bill(cart, s.profile)
     instant = now()
@@ -250,6 +296,9 @@ def snapshot(s, cart):
         result["conflicts"].append("BUDGET_EXCEEDED")
     return dict(
         result,
+        restaurant_name=restaurants[result["items"][0]["restaurant_id"]]["name"]
+        if result["items"]
+        else None,
         version=s.version,
         destination=s.base.address,
         city=s.base.city,
@@ -265,11 +314,16 @@ def view_cart(s=Depends(current, scope="function")):
 
 
 @app.put("/api/cart")
-def replace_cart(lines: list[Line], s=Depends(current, scope="function")):
+def replace_cart(lines: list[Line] | CartEdit, s=Depends(current, scope="function")):
     with lock:
+        if isinstance(lines, CartEdit):
+            lines.check(s)
+            lines = lines.items
         cart = {}
         if len({line.restaurant_id for line in lines}) > 1:
             raise HTTPException(409, "ONE_RESTAURANT_ONLY")
+        if lines and lines[0].restaurant_id in s.drafts:
+            raise HTTPException(409, "SWITCH_REQUIRED")
         for line in lines:
             d = dishes.get(line.dish_id)
             if (
@@ -280,7 +334,11 @@ def replace_cart(lines: list[Line], s=Depends(current, scope="function")):
                 raise HTTPException(422, "INVALID_LINE")
             cart[line.dish_id] = line.quantity
         result = snapshot(s, cart)
-        if result["conflicts"]:
+        # Allow removals even when another line still conflicts with new limits.
+        reducing = (
+            all(q <= s.cart.get(k, 0) for k, q in cart.items()) and cart != s.cart
+        )
+        if result["conflicts"] and not reducing:
             raise HTTPException(
                 409, dict(reasons=result["conflicts"], version=s.version)
             )
@@ -304,6 +362,43 @@ def add_to_cart(line: Line, s=Depends(current, scope="function")):
         return replace_cart(
             others + [line.model_copy(update={"quantity": quantity})], s
         )
+
+
+class DraftChange(Revision):
+    restaurant_id: str
+    add: Line | None = None
+    discard: bool = False
+
+
+@app.post("/api/cart/draft")
+def change_draft(body: DraftChange, s=Depends(current, scope="function")):
+    """Only the active cart can have a quote. Swap under the account row lock."""
+    body.check(s)
+    target = body.restaurant_id
+    active = dishes[next(iter(s.cart))]["restaurant_id"] if s.cart else None
+    if body.add and (body.add.restaurant_id != target or body.discard):
+        raise HTTPException(422, "INVALID_LINE")
+    if target == active or (not body.add and target not in s.drafts):
+        raise HTTPException(409, "STALE_CART")
+    if body.discard:
+        del s.drafts[target]
+        s.version += 1
+        s.quote = None
+    else:
+        if active:
+            s.drafts[active] = s.cart
+        s.cart = s.drafts.pop(target, {})
+        if body.add:
+            add_to_cart(body.add, s)
+        else:
+            replace_cart(
+                [
+                    Line(restaurant_id=target, dish_id=k, quantity=q)
+                    for k, q in s.cart.items()
+                ],
+                s,
+            )
+    return me(s)
 
 
 @app.post("/api/preview")
@@ -558,7 +653,8 @@ def checkout(s, key, extra):
     )
     store.event(db, order_id, None, "PLACED")
     s.cart = {}
-    s.limits = {}
+    if not s.drafts:
+        s.limits = {}
     s.version += 1
     s.quote = None
     return store.advance(db, order_id, s.owner)

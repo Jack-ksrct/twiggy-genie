@@ -73,8 +73,17 @@ export async function POST(request) {
       const me = await rest('/api/me', 'GET', undefined, auth)
       return Response.json({ ...me, sessionTag: sessionTag(token) })
     }
+    if (
+      (name === 'profile' || name === 'edit') &&
+      !Number.isSafeInteger(args.version)
+    )
+      return Response.json({ error: 'STALE_CART' }, { status: 409 })
     if (name === 'profile')
       return Response.json(await rest('/api/profile', 'PUT', args, auth))
+    if (name === 'draft')
+      return Response.json(await rest('/api/cart/draft', 'POST', args, auth))
+    if (name === 'reset')
+      return Response.json(await rest('/api/chat/reset', 'POST', args, auth))
     if (name === 'decline')
       return Response.json(await rest('/api/decline', 'POST', {}, auth))
     if (name === 'edit')
@@ -110,7 +119,7 @@ export async function POST(request) {
             }
           } catch (error) {
             const reason = error.message.match(
-              /BUDGET_EXCEEDED|UNAVAILABLE|RESTRICTED|ETA_EXCEEDED|PREVIEW_REQUIRED|Invalid or expired token/i,
+              /BUDGET_EXCEEDED|UNAVAILABLE|RESTRICTED|ETA_EXCEEDED|PREVIEW_REQUIRED|STALE_CART|SWITCH_REQUIRED|Invalid or expired token/i,
             )
             send({
               error:
@@ -175,7 +184,7 @@ export async function POST(request) {
       )
     const message = error.message.replaceAll('"', '')
     const safe = message.match(
-      /Invalid email or password|Account already exists|Invalid or expired token|BUDGET_EXCEEDED|PREVIEW_REQUIRED|BILL_CHANGED|UNAVAILABLE|RESTRICTED|TOO_LATE_TO_CANCEL|ETA_EXCEEDED|APPROVAL_REQUIRED/i,
+      /Invalid email or password|Account already exists|Invalid or expired token|BUDGET_EXCEEDED|PREVIEW_REQUIRED|BILL_CHANGED|UNAVAILABLE|RESTRICTED|TOO_LATE_TO_CANCEL|ETA_EXCEEDED|APPROVAL_REQUIRED|STALE_CART|SWITCH_REQUIRED|QUANTITY_LIMIT|ONE_RESTAURANT_ONLY/i,
     )
     return Response.json(
       {
