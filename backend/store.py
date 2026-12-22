@@ -25,6 +25,9 @@ create table if not exists accounts(
 create table if not exists tokens(
  digest text primary key, owner text references accounts not null,
  expires timestamptz not null);
+alter table accounts add column if not exists created_at timestamptz not null default now();
+create index if not exists guest_retention_idx on accounts(created_at) where email is null;
+create index if not exists token_owner_idx on tokens(owner);
 create table if not exists auth_windows(
  identity_digest text primary key, until_at timestamptz not null,
  attempts integer not null check (attempts>0));
@@ -272,6 +275,22 @@ def advance(db, key, owner=None, cancel=False):
     )
 
 
+def purge_expired_guests(db):
+    owners = [row[0] for row in db.execute("""
+        select id from accounts a
+        where email is null and created_at <= now() - interval '24 hours'
+          and not exists (select 1 from tokens where owner=a.id and expires > now())
+          and not exists (select 1 from orders where owner=a.id and next_due is not null)
+        order by created_at limit 50 for update of a skip locked
+    """).fetchall()]
+    if owners:
+        db.execute("delete from order_events where order_id in (select id from orders where owner=any(%s))", (owners,))
+        db.execute("delete from orders where owner=any(%s)", (owners,))
+        db.execute("delete from approvals where owner=any(%s)", (owners,))
+        db.execute("delete from tokens where owner=any(%s)", (owners,))
+        db.execute("delete from accounts where id=any(%s)", (owners,))
+
+
 def tick():
     with database().connection() as db:
         for (key,) in db.execute(
@@ -279,3 +298,5 @@ def tick():
             (time(),),
         ).fetchall():
             advance(db, key)
+    with database().connection() as db:
+        purge_expired_guests(db)

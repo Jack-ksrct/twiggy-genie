@@ -10,6 +10,35 @@ from test_api import api, client, login
 
 
 class SessionControls(unittest.TestCase):
+    def test_guest_retention_cleans_receipts_and_preserves_live_accounts(self):
+        with api.store.database().connection() as db:
+            # Roll back fixtures and cleanup together, including on assertion failure.
+            with db.transaction(force_rollback=True):
+                expired, active, registered, pending = owners = [
+                    secrets.token_hex(12) for _ in range(4)
+                ]
+                for owner in owners:
+                    db.execute(
+                        """insert into accounts(id,email,password_hash,profile,created_at)
+                           values(%s,%s,%s,'{}',now()-interval '2 days')""",
+                        (owner, owner if owner == registered else None,
+                         "test" if owner == registered else None),
+                    )
+                api.store.issue(db, active)
+                api.store.issue(db, expired)
+                db.execute("update tokens set expires=now() where owner=%s", (expired,))
+                for owner, status, due in [(expired, "DELIVERED", None), (pending, "PLACED", 1)]:
+                    db.execute(
+                        """insert into orders values(%s,%s,%s,'{"destination":"test"}',0,%s,%s)""",
+                        (owner, owner, owner, status, due),
+                    )
+                    api.store.event(db, owner, None, status)
+                db.execute("insert into approvals(quote_id,owner,source) values(%s,%s,'web')", (expired, expired))
+                api.store.purge_expired_guests(db)
+                remaining = db.execute("select id from accounts where id=any(%s)", (owners,)).fetchall()
+                self.assertEqual({row[0] for row in remaining}, {active, registered, pending})
+                self.assertIsNone(db.execute("select 1 from order_events where order_id=%s", (expired,)).fetchone())
+
     def test_session_channels_are_separate(self):
         profile = {"city": "Delhi", "diet": "veg"}
         token = client.post("/api/eval/token", json=profile).json()["token"]

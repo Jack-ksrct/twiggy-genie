@@ -82,21 +82,48 @@ export function openSession(locks, request = api) {
   return locks ? locks.request('twiggy-session', restore) : restore()
 }
 
+const exclusions = {
+  peanut: /peanuts?|groundnuts?|moongphali/,
+  tree_nut: /cashews?|kaju|tree[ _-]nuts?|almonds?|badam|walnuts?|pista(?:chios?)?/,
+  egg: /\beggs?\b|omelette|\banda\b/,
+  soy: /soy|soya|tofu/,
+  gluten: /gluten|wheat|maida/,
+  dairy: /dairy|milk|lactose|cheese|butter|ghee|paneer|curd/,
+  shellfish: /shellfish|prawns?|shrimp|crabs?|lobster/,
+}
+const knownExclusion = new RegExp(
+  '^(?:nuts?|' + Object.values(exclusions).map(re => re.source).join('|') + ')$',
+)
+
+export function exclusionClarification(text) {
+  const t = text.trim().toLowerCase().replace(/[.!?]+$/, '')
+  if (!/allerg|intoleran|\b(?:without|avoid|exclude|no)\s|\bfree\b/.test(t))
+    return null
+  // Only accept a complete list. Ambiguous prose goes back to the user
+  // before any chat action can change preferences or select a meal.
+  const list = t.match(/\b(?:allergic to|intolerant to|no|without|avoid|exclude)\s+(.+)$/)
+  if (list && !/allerg|intoleran|\bfree\b/.test(t.slice(0, list.index))) {
+    const terms = list[1]
+      .replace(/,\s*i am (?:vegetarian|vegan|jain)$/, '')
+      .replace(/\s+(?:under|below|within)\s+[₹\d][\d,.]*(?:\s+minutes?)?$/, '')
+      .split(/\s*(?:,\s*(?:and\b)?|\band\b|\bor\b|&)\s*/)
+    if (terms.every(term => knownExclusion.test(term))) return null
+  }
+  // A standalone "gluten free" clause can follow a meal request.
+  const clauses = t.split(/,\s*/)
+  const free = clauses.pop().match(/^([\w -]+?)[ -]free$/)
+  if (free && knownExclusion.test(free[1]) &&
+      (clauses.length === 0 || /^(?:jain|vegetarian|veg) food$/.test(clauses.join(', '))))
+    return null
+  return 'I can’t verify the full exclusion list. Please send it separately, such as “avoid peanuts and dairy”. The catalog covers peanuts, tree nuts, eggs, soy, gluten, dairy and shellfish. If an exclusion is outside that list, I can’t filter for it.'
+}
+
 export function parse(text, previous) {
   const t = text.toLowerCase()
   const limit = t.match(
     /(under|below|up to|within|budget|less than)\s*(?:rs\.?|₹)?\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)(?!\d|\s*min)/,
   )
   const mins = t.match(/(\d+)\s*min/)
-  const exclusions = {
-    peanut: /peanut|groundnut|moongphali/,
-    tree_nut: /cashew|kaju|tree[ _-]nut|almond|badam|walnut|pista/,
-    egg: /\beggs?\b|omelette|\banda\b/,
-    soy: /soy|tofu/,
-    gluten: /gluten|wheat|maida/,
-    dairy: /dairy|milk|lactose|cheese|butter|ghee|paneer|curd/,
-    shellfish: /shellfish|prawn|shrimp|crab|lobster/,
-  }
   const avoid = new Set(previous.avoid)
   const directive = t.match(
     /\b(?:no|without|avoid|exclude|allergic to|intolerant to)\b/,

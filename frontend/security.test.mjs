@@ -1,6 +1,34 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { openSession, parse } from './app/agent.mjs'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import { exclusionClarification, openSession, parse } from './app/agent.mjs'
+import { runTurn } from './app/api/genie/planner.mjs'
+
+test('mixed allergy requests stop before model or account access', async () => {
+  for (const text of ['I am allergic to peanuts and sesame', 'avoid sesame, dairy', 'sesame-free and without eggs']) {
+    const result = await runTurn('', text)
+    assert.equal(result.kind, 'refuse')
+    assert.deepEqual(result.trace, [])
+    assert.equal(result.message, exclusionClarification(text))
+  }
+  assert.equal(exclusionClarification('I am allergic to peanuts and dairy'), null)
+  for (const text of ['jain food, gluten free', 'a vegetarian dinner without dairy under 350', 'no peanuts, I am vegetarian'])
+    assert.equal(exclusionClarification(text), null)
+  assert.deepEqual(parse('I am allergic to peanuts and dairy', {}).avoid, ['peanut', 'dairy'])
+})
+
+test('hosted gateway rejects missing or insecure public origin at startup', () => {
+  const gateway = fileURLToPath(new URL('../runtime/gateway.mjs', import.meta.url))
+  for (const [secure, origin] of [['1', ''], ['1', 'http://example.test'], ['0', '']]) {
+    const result = spawnSync(process.execPath, [gateway], {
+      env: { ...process.env, PORT: '0', BIND_HOST: '0.0.0.0', COOKIE_SECURE: secure, PUBLIC_ORIGIN: origin },
+      timeout: 3000, encoding: 'utf8',
+    })
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, /Hosted gateway requires/)
+  }
+})
 
 // Keep this suite entirely on the local gateway. No external hosts or real accounts.
 const origin = 'http://127.0.0.1:8080'

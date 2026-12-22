@@ -1,5 +1,5 @@
 import { connect, rest } from './client.mjs'
-import { parse, rank, line, money } from '../../agent.mjs'
+import { exclusionClarification, parse, rank, line, money } from '../../agent.mjs'
 
 export async function invoke(client, name, args = {}) {
   const r = await client.callTool({ name, arguments: args })
@@ -28,6 +28,8 @@ async function interpret(text) {
 export async function runTurn(auth, text, emit = () => {}) {
   if (typeof text !== 'string' || !text.trim() || text.length > 500)
     throw Error('Invalid request')
+  const clarification = exclusionClarification(text)
+  if (clarification) return { kind: 'refuse', message: clarification, trace: [] }
   const trace = []
   const t = text
     .toLowerCase()
@@ -105,12 +107,6 @@ export async function runTurn(auth, text, emit = () => {}) {
         order_id: me.orders[0].order_id,
       })
       return done('track', order.status.replaceAll('_', ' '), { order })
-    }
-    if (/allerg|intoleran/.test(t) && parse(t, {}).avoid.length === 0) {
-      return done(
-        'refuse',
-        'I can’t verify that exclusion in this catalog. I won’t add anything. Which listed allergen should I filter for?',
-      )
     }
     const f = parse(t, me.limits)
     const limits = await rest('/api/limits', 'PUT', f, auth)

@@ -27,6 +27,7 @@ import Genie, { Tiffin } from './Genie'
 import {
   cities,
   defaults,
+  exclusionClarification,
   diets,
   money,
   line,
@@ -615,6 +616,8 @@ export default function Page() {
       if (/^(yes|confirm|yes please|place order)$/.test(t)) return confirm()
       if (quote) await call('decline')
       setQuote(null)
+      const clarification = exclusionClarification(text)
+      if (clarification) return say(clarification)
       if (/^(no|stop|cancel)$/.test(t))
         return say('Okay, I won’t place an order.')
       if (/^(track|track order|where is my order)$/.test(t) && order) {

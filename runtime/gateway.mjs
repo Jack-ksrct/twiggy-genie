@@ -3,6 +3,10 @@ import { URL } from 'node:url'
 const port = Number(process.env.PORT || 8080)
 const secure = process.env.COOKIE_SECURE === '1'
 const site = process.env.PUBLIC_ORIGIN && new URL(process.env.PUBLIC_ORIGIN)
+const bindHost = process.env.BIND_HOST || '127.0.0.1'
+const hosted = secure || !['127.0.0.1', '::1', 'localhost'].includes(bindHost)
+if (hosted && (!secure || !site || site.protocol !== 'https:'))
+  throw Error('Hosted gateway requires COOKIE_SECURE=1 and an HTTPS PUBLIC_ORIGIN')
 if (
   site &&
   (site.protocol !== (secure ? 'https:' : 'http:') ||
@@ -157,4 +161,4 @@ http
       })
     },
   )
-  .listen(port, process.env.BIND_HOST || '127.0.0.1')
+  .listen(port, bindHost)
