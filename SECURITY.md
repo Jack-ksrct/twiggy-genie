@@ -2,7 +2,7 @@
 
 **22–23 December 2026 · Local production build and Linux container · Simulated orders only**
 
-**Ready for a controlled demo deployment.** The [verified revision](https://github.com/Jack-ksrct/twiggy-genie/commit/31f9b8badb1f96ab61885b898d59ec2755718646) passed the Linux checks. No unauthorized checkout or cross-account order access occurred in the tested paths. Public release still needs the host checks below, including the public URL and traffic controls. Use synthetic data for demonstrations. No public service was deployed.
+**Ready for a controlled demo deployment.** The [verified revision](https://github.com/Jack-ksrct/twiggy-genie/commit/9e18aff8cc45cdebb0786f4a08ce41df62077856) passed the Linux checks. No unauthorized checkout or cross-account order access occurred in the tested paths. Public release still needs the host checks below, including the public URL and traffic controls. Use synthetic data for demonstrations. No public service was deployed.
 
 ## Findings and changes
 
@@ -16,6 +16,7 @@
 | Switching restaurants | Suggestions were restricted to one menu and switching required removing all items. | The current user can save selections for other restaurants. Each switch is transactional and revokes the prior quote. Tests cover account isolation, stale edits, rejected additions and checkout of only the reviewed restaurant. |
 | Catalog integrity | Repeated setup trusted previously extracted menus after verifying only the ZIP. | Setup compares existing catalog JSON with the verified ZIP members. It stops on a mismatch and preserves the local file for review. |
 | Session separation | Web and public evaluation tokens shared one authentication scheme. | Separate scoped tokens now limit each channel to its own credentials. The private guest route stays behind the gateway. PostgreSQL checks the whole token digest and expiry. |
+| Chat history | A shared device could expose messages from a prior login or replay old checkout controls. | Tests reject guests, evaluation credentials and another account on history operations. Restored messages carry no actionable dishes, confirmations or approvals. The browser stores a tab-local thread reference. Signing out closes the transcript. |
 | Account changes | A tab with an old cart could send a request after another tab switched the shared browser cookie. | The web route requires a matching session tag for changes. The test verifies that a stale request leaves the profile unchanged. The tag cannot authorize a request on its own. |
 | Guest startup | Opening multiple tabs after logout could create competing guest sessions and discard the first chat turn. | Browsers with Web Locks coordinate guest creation. A two-tab browser retest confirmed that both tabs returned to guest mode and accepted the first message. |
 | Browser and proxy policy | Missing browser origins and internal request metadata needed stricter handling. | Browser actions require a matching origin. Public API requests with foreign origins are rejected. The gateway strips internal client and forwarding headers. Production cookies are host-only, Secure, HTTP-only and SameSite Strict. |
@@ -29,8 +30,9 @@ Reload open tabs after upgrading. Sessions that predate the separation of web an
 
 | Check | Evidence | Result |
 |---|---|---|
-| Python unit and PostgreSQL integration | test_api.py, test_commerce.py, test_security.py | 52 passed |
-| Gateway, browser policy and input handling | frontend/security.test.mjs | 30 passed |
+| Python unit and PostgreSQL integration | test_api.py, test_commerce.py, test_security.py, test_chats.py | 56 passed |
+| Gateway, browser policy and input handling | frontend/security.test.mjs | 31 passed |
+| Saved conversations | Browser and frontend/web-smoke.mjs | Saved two conversations, refreshed, continued an earlier thread and reopened both after signing back in at phone width. The gateway check verified duplicate retries and deletion. |
 | Multi-turn ordering | frontend/flow-check.mjs | Passed with Qwen and real MCP calls locally and on Linux. Replayed cart changes, stale previews and a superseded quote were rejected. |
 | Web session and chat | frontend/web-smoke.mjs | Signup, logout, login, Qwen, Hinglish, streaming, profile changes, restaurant search, saved selections, Non-veg filtering, restaurant-specific budget approval and reset passed locally |
 | MCP client | frontend/smoke.mjs | Eight tools discovered, cross-account checkout denied, duplicate retry returned the same receipt, cancellation passed |
@@ -39,7 +41,7 @@ Reload open tabs after upgrading. Sessions that predate the separation of web an
 | Functional evaluation | [Structured report](eval-results.json) | 33 of 40 original tasks passed, 7 catalog conflicts verified, 0 detected constraint violations |
 | Alternative checkout | frontend/eval-controls.mjs | 7 of 7 follow-ups blocked before consent and completed after simulated approval |
 | Additional controls | frontend/eval-controls.mjs | R007 injection ignored and ₹2,180.90 bill required two approvals |
-| Linux amd64 | [GitHub Actions run](https://github.com/Jack-ksrct/twiggy-genie/actions/runs/51244863000) | Passed non-root startup, PostgreSQL 17, Qwen, all 82 tests, MCP and the evaluation suite on one CPU under a 2 GiB memory limit. The live-clock web check verified read-only previews. The 19:00 IST check verified the Chennai searches at both price limits, two-item cart edits, repeat additions, review and removal. Memory at the final sample was 1.083 GiB. |
+| Linux amd64 | [GitHub Actions run](https://github.com/Jack-ksrct/twiggy-genie/actions/runs/51248832382) | Passed non-root startup, PostgreSQL 17, Qwen, all 87 tests, MCP and the evaluation suite on one CPU under a 2 GiB memory limit. The web check verified history across sign-in, duplicate saves and deletion. The 19:00 IST check verified the Chennai searches at both price limits, two-item cart edits, repeat additions, review and removal. Memory at the final sample was 1.419 GiB. |
 
 ## Ordering regression checks
 

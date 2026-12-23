@@ -33,7 +33,7 @@ Use the same Windows account for setup and subsequent starts. Startup restricts 
 3. Use **Review order** and inspect the destination, prices, delivery, tax and ETA. Say “yes” to approve the exact bill within 180 seconds. Above ₹2,000 a second acknowledgement is required. Watch status advance or cancel before preparation.
 4. To change diet, budget, allergens or address mid-chat, use **Edit preferences** above the conversation. On narrow screens tap the diet and price control. You can also type “change my food preferences”. The form includes diet and exclusions from the chat. Saving replaces search filters and keeps the conversation and compatible items. Review the list before agreeing to remove any incompatible dishes.
 5. Ask “show me another restaurant” or name one. Add a dish and select **Save and switch** to keep the first selection. Open **Saved for later → Switch** to return. Each restaurant has a separate bill, budget check, delivery fee and confirmation. The maximum applies to each order individually. Only the active restaurant can check out.
-6. Starting a new chat clears the active cart, saved selections and search limits after a prompt when there are items. Reloading keeps the selections and saved profile in the same session. The chat transcript is temporary. Registered account history persists across sessions.
+6. Select **Genie chat** at the upper left to open **Chat history**. On a phone, use the sidebar icon beside the city. Signed-in users can reopen a conversation and keep writing. **New chat** keeps saved conversations and clears the active cart, saved selections and search limits after a prompt when there are items.
 7. Use **Clear filters** or type “clear filters” to remove the chat price, time and spice limits. Your cart, saved restaurant selections, diet, allergens and profile maximum stay in place. You’ll need a fresh bill before you can confirm. If a search finds nothing, “add the first one” asks which meal to look up.
 8. After checking out at two restaurants, look for both active orders in chat. Each has its own status, total and cancellation window. Type “track my orders” to refresh them. Only the selected order is cancelled.
 
@@ -44,6 +44,12 @@ Replies appear under **Genie**. Open **View steps** below a reply to see the mod
 **Non-veg** shows dishes tagged as meat or seafood and excludes egg-only and vegetarian dishes. **All dishes** includes all three categories and still respects allergen exclusions. A new search budget or a preference reset clears earlier budget approvals. Emptying, discarding or checking out a restaurant’s cart clears its approval.
 
 The catalog follows real IST hours. The supplied restaurants operate from 10:00 to 23:00 or from 18:00 to 02:00. All kitchens are closed from 02:00 until 10:00 IST. Each suggestion shows the menu price, 5% tax and a provisional ₹20 delivery fee for the displayed quantity. For example, Tiffin Junction 90 lists Medu Vada (Special) at ₹341. Its ₹378.05 total includes ₹17.05 tax and ₹20 delivery. Exclusions are based on catalog tags and ingredient clues. This dataset cannot verify real-world ingredients or cross-contact.
+
+### Saved conversations
+
+Sign in before chatting. Twiggy saves new messages to your account and shows conversations by most recent activity. Refreshing the same tab reopens the conversation. On another device or after signing back in, choose a conversation from **Genie chat**. Guest transcripts stay in memory and disappear on reload or sign-in. The app cannot recover messages from before this feature was added.
+
+Earlier recommendations and bills are text snapshots. Opening a chat keeps the current cart, meal preferences and filters. Search again for live menu options and review the current bill to confirm an order. To remove a conversation, select the trash icon and confirm **Delete chat**. This keeps your orders and cart. Avoid putting sensitive information in messages.
 
 ## External MCP client
 
@@ -83,20 +89,20 @@ The evaluation starts its own server on port 8011 with a fixed restaurant clock 
 
 | Local run | Result |
 |---|---:|
-| Backend tests | 52/52 |
-| Gateway, session and input checks | 30/30 |
+| Backend tests | 56/56 |
+| Gateway, session and input checks | 31/31 |
 | Original task success | 33/40 (82.5%) |
 | Remaining requests with catalog conflicts verified separately | 7/7 |
 | Simulated checkouts after explicit changes | 7/7 |
 | Detected constraint violations | 0 |
 | Mean MCP calls per intent | 8.97 |
-| Mean latency | 2,095.53 ms |
+| Mean latency | 1,526.90 ms |
 | Local model calls | 34 |
 | External inference cost | $0 |
 
 [Per-intent results](eval-results.json) include all failures, tool names, model plans and elapsed times. Mean calls exclude the deliberate negative checkout probe and REST calls. Latency includes account setup and verification. Cost excludes hardware and electricity. Six ambiguous turns used deterministic clarification. Follow-up simulations and two additional controls are excluded from the original task score, call counts and timing.
 
-The [Linux container run](https://github.com/Jack-ksrct/twiggy-genie/actions/runs/51244863000) for `31f9b8b` passed all 52 backend tests and 30 gateway, session and input checks. It reproduced the 33 original passes, seven verified conflicts, seven simulated follow-up checkouts and zero detected violations. With Qwen on one CPU and a 2 GiB memory limit, mean latency was 8,517.10 ms per original intent. This is a single-user test.
+The [Linux container run](https://github.com/Jack-ksrct/twiggy-genie/actions/runs/51248832382) for `9e18aff` passed all 56 backend tests and 31 gateway, session and input checks. It reproduced the 33 original passes, seven verified conflicts, seven simulated follow-up checkouts and zero detected violations. With Qwen on one CPU and a 2 GiB memory limit, mean latency was 5,900.07 ms per original intent. This is a single-user test.
 
 The [multi-turn check](frontend/flow-check.mjs) runs separately before the original 40 cases. It uses the isolated evaluation database to check two-dish quantity changes, repeated additions, removals, bill review, two budgets in one message, spice preferences, stale edits, clearing search filters, a named restaurant and conflicting diets. These checks do not contribute to the original score.
 
