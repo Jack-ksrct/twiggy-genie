@@ -49,6 +49,8 @@ Replies appear under **Genie**. Open **View steps** below a reply to see the mod
 
 The catalog follows real IST hours. The supplied restaurants operate from 10:00 to 23:00 or from 18:00 to 02:00. All kitchens are closed from 02:00 until 10:00 IST. Each suggestion shows the menu price, 5% tax and a provisional ₹20 delivery fee for the displayed quantity. For example, Tiffin Junction 90 lists Medu Vada (Special) at ₹341. Its ₹378.05 total includes ₹17.05 tax and ₹20 delivery. Exclusions are based on catalog tags and ingredient clues. This dataset cannot verify real-world ingredients or cross-contact.
 
+Each suggestion shows the kitchen's current status and daily schedule in Indian Standard Time. A restaurant marked **Overnight** closes the next morning. For example, Urban Point 120 takes orders from 6 PM until 2 AM. The status updates at minute boundaries and on returning to the tab. Opening an old conversation looks up the current hours again.
+
 ### Tanglish and repeat orders
 
 Try “Enakku 300 ku keela kaarama saapadu venum” for spicy food under ₹300. “₹300 kulla” includes ₹300. “Muttai illama” excludes egg and “verkadalai vendam” excludes peanuts. Try “first one add pannu”, “rendu aaku” and “en order enga irukku” for selection, quantity and tracking. This is phrase support for Romanized Tamil, alongside English and Hinglish. Replies are in English. Review the current bill and use the confirmation button or an explicit “yes” for checkout.

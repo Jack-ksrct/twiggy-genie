@@ -45,7 +45,17 @@ function summary({ picks, previews, bill }) {
 // Keep the menu visible as a snapshot when a newer search retires its buttons.
 export function retireMenu(message) {
   if (!message.picks && !message.previews) return message
-  return { text: message.text, details: summary(message), stale: true }
+  const hours = Object.fromEntries(
+    (message.picks ?? message.previews)
+      .filter((d) => d.r.open_hours)
+      .map((d) => [d.r.name, d.r.open_hours]),
+  )
+  return {
+    text: message.text,
+    details: summary(message),
+    stale: true,
+    ...(Object.keys(hours).length ? { hours } : {}),
+  }
 }
 
 export function transcriptEntry(message) {
@@ -63,6 +73,7 @@ export function historicalMessages(page) {
     text,
     details,
     saved: true,
+    ...(page.hours ? { hours: page.hours } : {}),
   }))
 }
 

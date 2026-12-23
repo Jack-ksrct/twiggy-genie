@@ -12,6 +12,37 @@ export const defaults = {
   allergens: [],
   budget: 500,
 }
+// IST has a fixed +05:30 offset. Match the backend's inclusive opening,
+// exclusive closing and overnight windows regardless of the browser timezone.
+export function serviceHours(schedule, now) {
+  if (schedule === null)
+    return { open: false, label: 'Temporarily unavailable' }
+  const parts = /^([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-3]):([0-5]\d)$/.exec(
+    schedule,
+  )
+  if (!parts) return null
+  const [, h1, m1, h2, m2] = parts.map(Number)
+  const start = h1 * 60 + m1,
+    end = h2 * 60 + m2
+  if (start === end) return null
+  const minute = (Math.floor(now / 60000) + 330) % 1440
+  const overnight = start > end
+  const open = overnight
+    ? minute >= start || minute < end
+    : minute >= start && minute < end
+  const clock = (h, m) =>
+    (h % 12 || 12) + ':' + String(m).padStart(2, '0') + (h < 12 ? ' AM' : ' PM')
+  return {
+    open,
+    label:
+      clock(h1, m1) +
+      ' – ' +
+      clock(h2, m2) +
+      ' IST' +
+      (overnight ? ' · Overnight' : ''),
+  }
+}
+
 export const diets = {
   all: 'All dishes',
   veg: 'Vegetarian',

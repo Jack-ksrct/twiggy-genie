@@ -262,6 +262,7 @@ try {
       )
     ).token
   const old = await refreshDish(bengaluru, { ...bhaji, total_paise: 1 })
+  assert.equal(old.picks[0].r.open_hours, '10:00-23:00')
   assert.deepEqual(
     old.picks.map((d) => [d.id, d.total_paise]),
     [['D1511', 13970]],

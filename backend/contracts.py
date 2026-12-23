@@ -8,6 +8,7 @@ from typing_extensions import TypedDict
 class Restaurant(TypedDict):
     id: str
     name: str
+    open_hours: str
     rating: float
     cuisine: str
     provisional_minutes: int | None

@@ -301,6 +301,7 @@ def matching_menus(s, instant, query, cuisine, min_rating, max_eta, max_price, v
         restaurant = {
             "id": key,
             "name": r["name"],
+            "open_hours": r["open_hours"],
             "rating": r["rating"],
             "cuisine": r["cuisine"],
             "provisional_minutes": eta,

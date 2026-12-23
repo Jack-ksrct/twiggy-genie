@@ -936,6 +936,25 @@ dialog.chatSidebar {
   margin-left: 10px;
   text-decoration: underline;
 }
+.kitchenHours {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 8px;
+  margin-top: 4px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.kitchenHours span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 600;
+  color: var(--leaf);
+}
+.kitchenHours.isClosed span {
+  color: var(--accent);
+}
 .savedMenu > small {
   display: block;
   margin-top: 10px;

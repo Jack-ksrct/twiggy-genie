@@ -39,6 +39,7 @@ import {
   exclusionClarification,
   diets,
   mealPreferences,
+  serviceHours,
   budgetDecision,
   withQuantity,
   capLabel,
@@ -68,7 +69,21 @@ const orderLabels = {
   CANCELLED: 'Cancelled',
 }
 
-function SavedDetails({ details, busy, onCheck }) {
+function KitchenHours({ schedule, now }) {
+  const hours = serviceHours(schedule, now)
+  if (!hours) return null
+  return (
+    <small className={'kitchenHours ' + (hours.open ? 'isOpen' : 'isClosed')}>
+      <span>
+        <Clock3 size={13} aria-hidden="true" />
+        {hours.open ? 'Open now' : 'Closed'}
+      </span>
+      {hours.label}
+    </small>
+  )
+}
+
+function SavedDetails({ details, hours, now, busy, onCheck }) {
   const meals = savedDishes(details)
   if (!meals.length) return <div className="savedDetails">{details}</div>
   return (
@@ -86,6 +101,7 @@ function SavedDetails({ details, busy, onCheck }) {
             <small>
               {restaurant} · Previously {previousPrice}
             </small>
+            <KitchenHours schedule={hours?.[restaurant]} now={now} />
           </div>
           <button
             type="button"
@@ -551,6 +567,22 @@ function Profile({ profile, close, save, busy }) {
 }
 
 export default function Page() {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    let timer
+    const update = () => {
+      clearTimeout(timer)
+      const stamp = Date.now()
+      setNow(stamp)
+      timer = setTimeout(update, 60000 - (stamp % 60000))
+    }
+    update()
+    document.addEventListener('visibilitychange', update)
+    return () => {
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', update)
+    }
+  }, [])
   const [profile, setProfile] = useState(defaults),
     [sessionTag, setSessionTag] = useState(''),
     [drafts, setDrafts] = useState([]),
@@ -1532,6 +1564,8 @@ export default function Page() {
                         {m.details && (
                           <SavedDetails
                             details={m.details}
+                            hours={m.hours}
+                            now={now}
                             busy={busy}
                             onCheck={checkSavedDish}
                           />
@@ -1564,6 +1598,10 @@ export default function Page() {
                                     {d.name}
                                   </strong>
                                   <small>{d.r.name}</small>
+                                  <KitchenHours
+                                    schedule={d.r.open_hours}
+                                    now={now}
+                                  />
                                   <DishDetails dish={d} />
                                 </div>
                                 <strong>{money(d.total_paise)}</strong>
@@ -1586,6 +1624,10 @@ export default function Page() {
                                 {d.r.name} · ★ {d.rating} · ~
                                 {d.estimated_minutes} min
                               </small>
+                              <KitchenHours
+                                schedule={d.r.open_hours}
+                                now={now}
+                              />
                               <DishDetails dish={d} />
                               <small className="dishPrice">
                                 {money(d.price * 100 * (d.servings ?? 1))} food
@@ -1594,7 +1636,12 @@ export default function Page() {
                               </small>
                             </div>
                             <button
-                              disabled={busy || m.stale}
+                              disabled={
+                                busy ||
+                                m.stale ||
+                                serviceHours(d.r.open_hours, now)?.open ===
+                                  false
+                              }
                               aria-label={
                                 'Add ' +
                                 d.name +

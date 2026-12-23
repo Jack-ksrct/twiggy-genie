@@ -48,6 +48,18 @@ class ChatHistoryTests(unittest.TestCase):
         self.assertEqual(response.status_code, status, response.text)
         return response.json()
 
+    def test_old_menu_hours_come_from_the_current_catalog(self):
+        self.chat["messages"][1]["details"] = (
+            "Pav Bhaji (Large) · Royal Darbar 61 · ₹139.70\n"
+            "Kung Pao Chicken (Large) · Urban Point 120 · ₹213.20\n"
+            "Test · Unknown kitchen · ₹1"
+        )
+        self.post("append", self.chat)
+        self.assertEqual(
+            self.post("read", self.key)["hours"],
+            {"Royal Darbar 61": "10:00-23:00", "Urban Point 120": "18:00-02:00"},
+        )
+
     def test_persists_through_new_chat_logout_and_relogin(self):
         self.post("append", self.chat)
         self.post("append", self.chat)

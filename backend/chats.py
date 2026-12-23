@@ -7,9 +7,12 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import Field
 
 from . import store
-from .commerce import Input
+from .commerce import Input, restaurants
 
 router = APIRouter(prefix="/api/chat")
+hours_by_name = {
+    r["name"]: r["open_hours"] if r["is_open"] else None for r in restaurants.values()
+}
 Key = Annotated[str, Field(pattern=r"^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$")]
 
 
@@ -83,7 +86,16 @@ def read(body: ReadThread, account: Account):
            where thread_id=%s and seq < %s order by seq desc limit 61""",
         (body.id, body.before or 2**53),
     ).fetchall()
+    # Resolve current schedules even for transcripts saved before hours existed.
+    names = {
+        parts[1]
+        for _, author, _, details in rows[:60]
+        if author == "genie" and details
+        for line in details.splitlines()
+        if len(parts := line.split(" · ")) == 3 and parts[1] in hours_by_name
+    }
     return {
+        "hours": {name: hours_by_name[name] for name in names},
         "messages": [
             {"author": author, "text": text, "details": details}
             for _, author, text, details in reversed(rows[:60])

@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import {
   budgetDecision,
+  serviceHours,
   capLabel,
   foodQuery,
   latestPick,
@@ -26,6 +27,41 @@ import {
   savedDishes,
   rememberThread,
 } from './app/chat-history.mjs'
+
+test('restaurant cards use IST and handle both sides of midnight and closing', () => {
+  const at = (hours, t) =>
+    serviceHours(hours, Date.parse('2026-12-23T' + t + ':00+05:30'))
+  const day = '10:00-23:00',
+    night = '18:00-02:00'
+  for (const [t, dayOpen, nightOpen] of [
+    ['00:00', false, true],
+    ['01:59', false, true],
+    ['02:00', false, false],
+    ['09:59', false, false],
+    ['10:00', true, false],
+    ['17:59', true, false],
+    ['18:00', true, true],
+    ['22:59', true, true],
+    ['23:00', false, true],
+  ]) {
+    assert.equal(at(day, t).open, dayOpen)
+    assert.equal(at(night, t).open, nightOpen)
+  }
+  assert.equal(at(day, '12:00').label, '10:00 AM – 11:00 PM IST')
+  assert.equal(at(night, '23:00').label, '6:00 PM – 2:00 AM IST · Overnight')
+  assert.equal(at(null, '18:01').open, false)
+  assert.equal(at('09:00-25:00', '11:00'), null)
+  const r = { name: 'Royal Darbar 61', open_hours: day }
+  const pick = { name: 'Pav Bhaji (Large)', r, total_paise: 13970 }
+  const snapshot = retireMenu({ text: 'Your picks', picks: [pick] })
+  assert.equal(snapshot.hours[r.name], day)
+  const restored = historicalMessages({
+    messages: [transcriptEntry({ text: 'Picks', picks: [pick] })],
+    hours: snapshot.hours,
+  })
+  assert.equal(restored[0].hours[r.name], day)
+  assert.equal(restored[0].picks, undefined)
+})
 
 test('Tanglish and Hinglish share the food, price, spice and ETA rules', () => {
   const meal = normalizeRequest('Enakku ₹300 kulla kaarama saapadu venum')

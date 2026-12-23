@@ -216,6 +216,7 @@ if (minutes >= 1080 || minutes < 118) {
     servings: 1,
   }
   const live = await post('refreshDish', saved)
+  assert.equal(live.picks[0].r.open_hours, '18:00-02:00')
   assert.deepEqual(
     live.picks.map((d) => [d.id, d.total_paise]),
     [['D2991', 21320]],
