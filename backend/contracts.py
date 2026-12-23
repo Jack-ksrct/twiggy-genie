@@ -1,6 +1,8 @@
 """MCP structured output contracts. All bill amounts are in paise."""
 
-from typing_extensions import TypedDict, NotRequired
+from typing import NotRequired
+
+from typing_extensions import TypedDict
 
 
 class Restaurant(TypedDict):

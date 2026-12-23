@@ -60,7 +60,25 @@ const profile = {
   budget: 500,
   allergens: ['groundnut'],
 }
-const account = await post('signup', { ...credentials, profile })
+await post('guest', profile)
+const guestChat = {
+  id: randomUUID(),
+  create: true,
+  messages: [{ id: randomUUID(), author: 'user', text: 'Please find tiffin' }],
+}
+await post('appendChat', guestChat)
+await post('reset', { version: 0 })
+assert.equal((await post('listChats', { query: 'tiffin' })).threads.length, 1)
+const account = await post('signup', {
+  ...credentials,
+  profile,
+  keepGuestChats: true,
+})
+assert.equal(
+  (await post('readChat', { id: guestChat.id })).messages[0].text,
+  guestChat.messages[0].text,
+)
+await post('deleteChat', { id: guestChat.id })
 assert.deepEqual(account.profile.allergens, ['peanut'])
 assert.equal(account.token, undefined)
 assert.ok(account.sessionTag)
@@ -80,6 +98,8 @@ await post('appendChat', chat)
 await post('appendChat', chat)
 await post('logout')
 await post('me', {}, 401)
+await post('guest', profile)
+await post('appendChat', { ...guestChat, id: randomUUID() })
 await post('login', credentials)
 assert.notEqual(sessionTag, account.sessionTag)
 const chats = await post('listChats', {})
@@ -93,7 +113,9 @@ assert.deepEqual(
 )
 await post('deleteChat', key)
 assert.deepEqual((await post('listChats', {})).threads, [])
-console.log('Signed-in history, duplicate retry, re-login and delete passed')
+console.log(
+  'Signed-in history, guest opt-in, search, duplicate retry, re-login and delete passed',
+)
 assert.equal((await post('me')).profile.address, 'Demo')
 const result = await post('turn', {
   text: 'Mujhe kuch teekha 300 ke andar dikhao',

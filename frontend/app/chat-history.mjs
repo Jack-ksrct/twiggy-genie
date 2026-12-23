@@ -2,8 +2,7 @@ import { money } from './agent.mjs'
 
 // Store just the transcript and a readable price snapshot. No live controls,
 // order authorizations, delivery addresses or tool arguments survive a reload.
-export function transcriptEntry(message) {
-  const { text, user, picks, previews, bill } = message
+function summary({ picks, previews, bill }) {
   const lines = (picks ?? previews ?? []).map((dish) => {
     const count = dish.servings > 1 ? dish.servings + ' × ' : ''
     return (
@@ -17,11 +16,21 @@ export function transcriptEntry(message) {
       )
     lines.push('Total including delivery and tax · ' + money(bill.total_paise))
   }
+  return lines.join('\n').slice(0, 4000)
+}
+
+// Keep the menu visible as a snapshot when a newer search retires its buttons.
+export function retireMenu(message) {
+  if (!message.picks && !message.previews) return message
+  return { text: message.text, details: summary(message), stale: true }
+}
+
+export function transcriptEntry(message) {
   return {
     id: crypto.randomUUID(),
-    author: user ? 'user' : 'genie',
-    text,
-    details: lines.join('\n').slice(0, 4000),
+    author: message.user ? 'user' : 'genie',
+    text: message.text,
+    details: summary(message),
   }
 }
 
@@ -38,8 +47,8 @@ export function historicalMessages(page) {
 const pointer = 'twiggy-open-chat'
 export function rememberThread(tag, id) {
   try {
-    if (id) sessionStorage.setItem(pointer, JSON.stringify({ tag, id }))
-    else sessionStorage.removeItem(pointer)
+    // A deliberate New chat stays blank on refresh, even with older history.
+    sessionStorage.setItem(pointer, JSON.stringify({ tag, id }))
   } catch {}
 }
 
@@ -48,5 +57,13 @@ export function rememberedThread(tag) {
     const saved = JSON.parse(sessionStorage.getItem(pointer))
     if (tag && saved?.tag === tag) return saved.id
   } catch {}
-  return null
+}
+
+export async function resumeThread(tag, request, id = rememberedThread(tag)) {
+  if (id === undefined) {
+    const { threads } = await request(tag, 'listChats', {})
+    id = threads[0]?.id
+  }
+  if (!id) return {}
+  return { id, page: await request(tag, 'readChat', { id }) }
 }

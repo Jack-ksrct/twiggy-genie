@@ -58,9 +58,23 @@ export async function POST(request) {
   let client
   try {
     if (['signup', 'login', 'guest'].includes(name)) {
-      const data = await rest('/api/' + name, 'POST', args, '')
+      const { keepGuestChats = false, ...fields } = args
+      if (
+        typeof keepGuestChats !== 'boolean' ||
+        (keepGuestChats && (!token || name === 'guest'))
+      )
+        return Response.json(
+          { error: 'Invalid guest session' },
+          { status: 400 },
+        )
+      const data = await rest(
+        '/api/' + name,
+        'POST',
+        fields,
+        keepGuestChats ? auth : '',
+      )
       const me = await rest('/api/me', 'GET', undefined, 'Bearer ' + data.token)
-      if (token) await rest('/api/logout', 'POST', {}, auth)
+      if (token && !keepGuestChats) await rest('/api/logout', 'POST', {}, auth)
       const response = NextResponse.json({
         ...me,
         sessionTag: sessionTag(data.token),
@@ -206,6 +220,11 @@ export async function POST(request) {
         { status: 429, headers: { 'Retry-After': '60' } },
       )
     const message = error.message.replaceAll('"', '')
+    if (message === 'GUEST_SESSION_CHANGED')
+      return Response.json(
+        { error: 'Guest session expired. Reload before signing in again.' },
+        { status: 409 },
+      )
     const safe = message.match(
       /CHAT_NOT_FOUND|SIGN_IN_REQUIRED|Invalid email or password|Account already exists|Invalid or expired token|BUDGET_EXCEEDED|PREVIEW_REQUIRED|BILL_CHANGED|UNAVAILABLE|RESTRICTED|TOO_LATE_TO_CANCEL|ETA_EXCEEDED|APPROVAL_REQUIRED|STALE_CART|SWITCH_REQUIRED|QUANTITY_LIMIT|ONE_RESTAURANT_ONLY/i,
     )

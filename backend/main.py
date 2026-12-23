@@ -7,7 +7,7 @@ from functools import wraps
 from secrets import token_urlsafe
 from threading import RLock
 from time import time
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.exceptions import RequestValidationError
@@ -69,18 +69,30 @@ def web_guest(profile: Profile):
     return store.create(profile)
 
 
+Bearer = Annotated[HTTPAuthorizationCredentials, Depends(HTTPBearer())]
+
+
+def previous_guest(
+    auth: Annotated[
+        HTTPAuthorizationCredentials | None, Depends(HTTPBearer(auto_error=False))
+    ],
+):
+    # The private web adapter sends its current cookie only on explicit opt-in.
+    return auth.credentials if auth else None
+
+
 @app.post("/api/signup")
-def signup(body: Signup):
-    return store.create(body.profile, body.email.lower(), body.password)
+def signup(body: Signup, guest: Annotated[str | None, Depends(previous_guest)]):
+    return store.create(body.profile, body.email.lower(), body.password, guest=guest)
 
 
 @app.post("/api/login")
-def login(body: Credentials):
-    return store.login(body.email.lower(), body.password)
+def login(body: Credentials, guest: Annotated[str | None, Depends(previous_guest)]):
+    return store.login(body.email.lower(), body.password, guest=guest)
 
 
 @app.post("/api/logout")
-def logout(auth: HTTPAuthorizationCredentials = Depends(HTTPBearer())):
+def logout(auth: Bearer):
     if not auth.credentials.startswith("web_"):
         raise HTTPException(401, "Invalid or expired token")
     with store.database().connection() as db:
@@ -91,13 +103,17 @@ def logout(auth: HTTPAuthorizationCredentials = Depends(HTTPBearer())):
     return {"ok": True}
 
 
-def current(auth: HTTPAuthorizationCredentials = Depends(HTTPBearer())):
+def current(auth: Bearer):
     with store.transaction(auth.credentials) as session:
         yield session
 
 
+# Commit database changes before FastAPI starts sending a response.
+web_session = Depends(current, scope="function")
+
+
 @app.get("/api/me")
-def me(s=Depends(current, scope="function")):
+def me(s=web_session):
     orders = [
         store.advance(s.db, row[0], s.owner)
         for row in s.db.execute(
@@ -108,14 +124,14 @@ def me(s=Depends(current, scope="function")):
             (s.owner, s.owner),
         ).fetchall()
     ]
-    return dict(
-        profile=s.base,
-        email=s.email,
-        limits=s.limits,
-        cart=snapshot(s, s.cart),
-        drafts=[snapshot(s, draft) for draft in s.drafts.values()],
-        orders=orders,
-    )
+    return {
+        "profile": s.base,
+        "email": s.email,
+        "limits": s.limits,
+        "cart": snapshot(s, s.cart),
+        "drafts": [snapshot(s, draft) for draft in s.drafts.values()],
+        "orders": orders,
+    }
 
 
 class Revision(Input):
@@ -132,7 +148,7 @@ class Preferences(Revision):
 
 
 @app.put("/api/profile")
-def update(body: Preferences | Profile, s=Depends(current, scope="function")):
+def update(body: Preferences | Profile, s=web_session):
     # Only the explicit preferences form can replace chat-level restrictions.
     if isinstance(body, Preferences):
         body.check(s)
@@ -161,7 +177,7 @@ def update(body: Preferences | Profile, s=Depends(current, scope="function")):
 
 
 @app.post("/api/chat/reset")
-def reset_chat(body: Revision, s=Depends(current, scope="function")):
+def reset_chat(body: Revision, s=web_session):
     body.check(s)
     s.cart, s.drafts, s.limits = {}, {}, {}
     s.quote = None
@@ -179,7 +195,7 @@ class Limits(Input):
 
 
 @app.put("/api/limits")
-def restrict(body: Limits, s=Depends(current, scope="function")):
+def restrict(body: Limits, s=web_session):
     if body.version is not None:
         Revision(version=body.version).check(s)
     new = body.model_dump(exclude_none=True, exclude={"version"})
@@ -213,7 +229,7 @@ def restrict(body: Limits, s=Depends(current, scope="function")):
 
 
 @app.post("/api/limits/clear")
-def clear_search(body: Revision, s=Depends(current, scope="function")):
+def clear_search(body: Revision, s=web_session):
     body.check(s)
     # Keep dietary restrictions and allergens until explicitly edited.
     for key in ("cap", "profile_budget_for", "eta", "spice"):
@@ -244,7 +260,7 @@ def search_restaurants(
     cuisine: str = "",
     min_rating: float = 0,
     max_eta: int | None = Query(None, gt=0),
-    s=Depends(current, scope="function"),
+    s=web_session,
     max_price: int | None = None,
     veg: bool = False,
 ):
@@ -298,7 +314,7 @@ def get_menu(
     restaurant_id: str,
     max_price: int | None = None,
     spice_level: int | None = Query(None, ge=1, le=5),
-    s=Depends(current, scope="function"),
+    s=web_session,
 ):
     p = s.profile
     if not available(restaurants.get(restaurant_id), p.city, now()):
@@ -367,13 +383,13 @@ def snapshot(s, cart):
 
 
 @app.get("/api/cart")
-def view_cart(s=Depends(current, scope="function")):
+def view_cart(s=web_session):
     with lock:
         return snapshot(s, s.cart)
 
 
 @app.put("/api/cart")
-def replace_cart(lines: list[Line] | CartEdit, s=Depends(current, scope="function")):
+def replace_cart(lines: list[Line] | CartEdit, s=web_session):
     with lock:
         approved = None
         if isinstance(lines, CartEdit):
@@ -419,7 +435,7 @@ def replace_cart(lines: list[Line] | CartEdit, s=Depends(current, scope="functio
         )
         if result["conflicts"] and not reducing:
             raise HTTPException(
-                409, dict(reasons=result["conflicts"], version=s.version)
+                409, {"reasons": result["conflicts"], "version": s.version}
             )
         s.quote = None
         s.cart = cart
@@ -461,13 +477,13 @@ def set_quantity(s, edit: QuantityEdit, *, allow_new=False):
 
 
 @app.patch("/api/cart")
-def change_quantity(edit: QuantityEdit, s=Depends(current, scope="function")):
+def change_quantity(edit: QuantityEdit, s=web_session):
     with lock:
         return set_quantity(s, edit)
 
 
 @app.post("/api/cart")
-def add_to_cart(line: Line, s=Depends(current, scope="function")):
+def add_to_cart(line: Line, s=web_session):
     with lock:
         quantity = line.quantity + s.cart.get(line.dish_id, 0)
         if quantity > 99:
@@ -492,7 +508,7 @@ class DraftChange(Revision):
 
 
 @app.post("/api/cart/draft")
-def change_draft(body: DraftChange, s=Depends(current, scope="function")):
+def change_draft(body: DraftChange, s=web_session):
     """Only the active cart can have a quote. Swap under the account row lock."""
     body.check(s)
     target = body.restaurant_id
@@ -536,17 +552,17 @@ def change_draft(body: DraftChange, s=Depends(current, scope="function")):
 
 
 @app.post("/api/preview")
-def preview_order(s=Depends(current, scope="function")):
+def preview_order(s=web_session):
     with lock:
         result = view_cart(s)
         if not result["items"] or result["conflicts"]:
             raise HTTPException(409, result["conflicts"] or ["EMPTY_CART"])
-        s.quote = dict(
-            confirmation_id=token_urlsafe(24),
-            expires=time() + 180,
-            receipt=result,
-            web=True,
-        )
+        s.quote = {
+            "confirmation_id": token_urlsafe(24),
+            "expires": time() + 180,
+            "receipt": result,
+            "web": True,
+        }
         return s.quote
 
 
@@ -576,7 +592,7 @@ def authorized(fn):
             if isinstance(detail, list):
                 detail = ", ".join(detail)
             raise ValueError(detail or "REQUEST_REJECTED") from None
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - redact all internal errors at the MCP boundary
             logger.error("Tool %s failed (%s)", fn.__name__, type(error).__name__)
             raise RuntimeError("TOOL_TEMPORARILY_UNAVAILABLE") from None
 
@@ -635,7 +651,7 @@ def verify(s, key):
 
 
 @app.post("/api/decline")
-def decline(body: Approval | None = None, s=Depends(current, scope="function")):
+def decline(body: Approval | None = None, s=web_session):
     if body and s.quote and body.confirmation_id != s.quote["confirmation_id"]:
         raise HTTPException(409, "BILL_CHANGED")
     s.quote = None
@@ -643,9 +659,7 @@ def decline(body: Approval | None = None, s=Depends(current, scope="function")):
 
 
 @app.post("/api/approve")
-def approve(
-    body: Approval, s=Depends(current, scope="function"), source: Literal["web"] = "web"
-):
+def approve(body: Approval, s=web_session, source: Literal["web"] = "web"):
     if s.db.execute(
         "select 1 from orders where owner=%s and quote_id=%s",
         (s.owner, body.confirmation_id),
@@ -847,7 +861,7 @@ class Placement(Approval):
 
 
 @app.post("/api/orders")
-def submit(body: Placement, s=Depends(current, scope="function")):
+def submit(body: Placement, s=web_session):
     verify_or_existing = s.db.execute(
         "select 1 from approvals where owner=%s and quote_id=%s",
         (s.owner, body.confirmation_id),
@@ -858,12 +872,12 @@ def submit(body: Placement, s=Depends(current, scope="function")):
 
 
 @app.get("/api/orders/{key}")
-def tracking(key: str, s=Depends(current, scope="function")):
+def tracking(key: str, s=web_session):
     return store.advance(s.db, key, s.owner)
 
 
 @app.post("/api/orders/{key}/cancel")
-def cancellation(key: str, s=Depends(current, scope="function")):
+def cancellation(key: str, s=web_session):
     return store.advance(s.db, key, s.owner, True)
 
 

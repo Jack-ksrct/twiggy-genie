@@ -1,7 +1,7 @@
 import json
 import math
 import re
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
 
@@ -169,15 +169,15 @@ def bill(cart, p):
             conflicts.append("ADDRESS_REQUIRED" if eta is None else "ETA_EXCEEDED")
         if p.budget and total >= p.budget * 100 + (0 if p.exclusive else 1):
             conflicts.append("BUDGET_EXCEEDED")
-    return dict(
-        items=lines,
-        subtotal_paise=subtotal,
-        delivery_paise=fee,
-        tax_paise=tax,
-        total_paise=total,
-        estimated_minutes=eta,
-        conflicts=conflicts,
-    )
+    return {
+        "items": lines,
+        "subtotal_paise": subtotal,
+        "delivery_paise": fee,
+        "tax_paise": tax,
+        "total_paise": total,
+        "estimated_minutes": eta,
+        "conflicts": conflicts,
+    }
 
 
 def availability_bounds(profile, limits, servings, instant):

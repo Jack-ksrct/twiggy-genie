@@ -87,9 +87,16 @@ def database():
             if name not in ("twiggy", "twiggy_test", "twiggy_eval"):
                 raise RuntimeError("Invalid local database")
             url = f"postgresql://twiggy:{pwd}@127.0.0.1:55432/{name}"
-        pool = ConnectionPool(url, min_size=1, max_size=12, timeout=6, open=True)
-        with pool.connection() as db:
-            db.execute(SCHEMA)
+        candidate = ConnectionPool(url, min_size=1, max_size=12, timeout=6, open=True)
+        try:
+            with candidate.connection() as db:
+                # Several containers can start against the same fresh database.
+                db.execute("select pg_advisory_xact_lock(hashtext('twiggy.schema'))")
+                db.execute(SCHEMA)
+        except Exception:
+            candidate.close()
+            raise
+        pool = candidate
     return pool
 
 
@@ -137,7 +144,27 @@ def reserve_login(email):
         raise HTTPException(429, "Please wait a minute before trying again")
 
 
-def create(profile, email=None, password=None, *, audience="web"):
+def keep_guest_chats(db, owner, guest):
+    """Consume the previous guest session in the same transaction as sign-in."""
+    if not guest:
+        return
+    row = (
+        db.execute(
+            """delete from tokens t using accounts a
+           where t.digest=%s and t.expires>clock_timestamp()
+             and a.id=t.owner and a.email is null
+           returning t.owner""",
+            (digest(guest),),
+        ).fetchone()
+        if guest.startswith("web_")
+        else None
+    )
+    if not row:
+        raise HTTPException(409, "GUEST_SESSION_CHANGED")
+    db.execute("update chat_threads set owner=%s where owner=%s", (owner, row[0]))
+
+
+def create(profile, email=None, password=None, *, audience="web", guest=None):
     owner = token_urlsafe(20)
     clean(profile)
     password_hash = None
@@ -155,12 +182,14 @@ def create(profile, email=None, password=None, *, audience="web"):
                     Jsonb(profile.model_dump()),
                 ),
             )
+            if email and audience == "web":
+                keep_guest_chats(db, owner, guest)
             return issue(db, owner, audience)
     except UniqueViolation:
         raise HTTPException(409, "Account already exists")
 
 
-def login(email, password):
+def login(email, password, *, guest=None):
     reserve_login(email)
     with database().connection() as db:
         row = db.execute(
@@ -174,6 +203,7 @@ def login(email, password):
     if not row:
         raise HTTPException(401, "Invalid email or password")
     with database().connection() as db:
+        keep_guest_chats(db, row[0], guest)
         db.execute(
             "delete from auth_windows where identity_digest=%s", (digest(email),)
         )
@@ -298,17 +328,17 @@ def advance(db, key, owner=None, cancel=False):
         )
     from math import ceil
 
-    return dict(
-        order_id=key,
-        confirmation_id=qid,
-        receipt=receipt,
-        created=created,
-        status=state,
-        cancelled=state == "CANCELLED",
-        remaining_minutes=0
+    return {
+        "order_id": key,
+        "confirmation_id": qid,
+        "receipt": receipt,
+        "created": created,
+        "status": state,
+        "cancelled": state == "CANCELLED",
+        "remaining_minutes": 0
         if state == "CANCELLED"
         else max(0, ceil((created + duration - instant) / 60)),
-    )
+    }
 
 
 def purge_expired_guests(db):

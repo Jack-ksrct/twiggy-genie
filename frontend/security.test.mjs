@@ -16,7 +16,58 @@ import {
   rank,
 } from './app/agent.mjs'
 import { runTurn } from './app/api/genie/planner.mjs'
-import { historicalMessages, transcriptEntry } from './app/chat-history.mjs'
+import {
+  historicalMessages,
+  transcriptEntry,
+  resumeThread,
+  retireMenu,
+  rememberThread,
+} from './app/chat-history.mjs'
+
+test('new searches leave earlier suggestions readable and inert', () => {
+  const dish = { name: 'Dosa', r: { name: 'Demo House' }, total_paise: 22500 }
+  for (const key of ['picks', 'previews']) {
+    const message = { text: 'Menu', [key]: [dish], followUp: 'Add first' }
+    const retired = retireMenu(message)
+    assert.deepEqual(retired, {
+      text: 'Menu',
+      details: 'Dosa · Demo House · ₹225',
+      stale: true,
+    })
+    assert.equal(retireMenu(retired), retired)
+    assert.equal(latestPick([{ picks: [dish] }, retired], 0), undefined)
+  }
+})
+
+test('restore reopens latest after login, honours tab selection and preserves a deliberate new chat', async (t) => {
+  let stored
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage')
+  Object.defineProperty(globalThis, 'sessionStorage', {
+    configurable: true,
+    value: {
+      setItem: (_, value) => {
+        stored = value
+      },
+      getItem: () => stored,
+    },
+  })
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'sessionStorage', original)
+    else delete globalThis.sessionStorage
+  })
+  const request = async (tag, name, args) =>
+    name === 'listChats'
+      ? { threads: [{ id: tag + '-latest' }] }
+      : { messages: [args.id] }
+  assert.equal((await resumeThread('one', request)).id, 'one-latest')
+  rememberThread('one', 'older')
+  assert.deepEqual((await resumeThread('one', request)).page.messages, [
+    'older',
+  ])
+  assert.equal((await resumeThread('two', request)).id, 'two-latest')
+  rememberThread('one', null)
+  assert.deepEqual(await resumeThread('one', request), {})
+})
 
 test('restored messages show dish summaries without live prices or actions', () => {
   const pick = {

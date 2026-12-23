@@ -1,4 +1,4 @@
-"""Signed-in chat history on the isolated PostgreSQL test database."""
+"""Account and guest history on the isolated PostgreSQL test database."""
 
 import unittest
 from uuid import uuid4
@@ -77,7 +77,7 @@ class ChatHistoryTests(unittest.TestCase):
             client.get("/api/me", headers=self.auth).json()["cart"]["version"], 1
         )
 
-    def test_only_registered_owner_can_see_or_change_a_thread(self):
+    def test_only_the_web_owner_can_see_or_change_a_thread(self):
         self.post("append", self.chat)
         other = token(
             client.post(
@@ -98,11 +98,82 @@ class ChatHistoryTests(unittest.TestCase):
             ("read", self.key),
         ]:
             self.post(action, body, 404, other)
-            self.post(action, body, 403, guest)
+            self.post(action, body, 404, guest)
             self.post(action, body, 401, external)
-        self.post("list", {}, 403, guest)
+        self.assertEqual(
+            self.post("list", {"query": "Idli"}, auth=guest)["threads"], []
+        )
+        self.post("list", {}, 401, external)
         self.post("list", {"owner": "different"}, 422)
         self.assertEqual(len(self.post("read", self.key)["messages"]), 2)
+
+    def test_guest_can_keep_multiple_chats_without_moving_profile_on_login(self):
+        guest = login()
+        self.post("append", self.chat, auth=guest)
+        self.post("reset", {"version": 0}, auth=guest)
+        self.post("append", new_chat("Dinner"), auth=guest)
+        self.post("append", new_chat("Breakfast"))
+        bad = dict(self.credentials, password=str(uuid4()))
+        self.assertEqual(
+            client.post("/api/login", json=bad, headers=guest).status_code, 401
+        )
+        self.assertEqual(len(self.post("list", {}, auth=guest)["threads"]), 2)
+        self.assertEqual(len(self.post("list", {})["threads"]), 1)
+        auth = token(client.post("/api/login", json=self.credentials, headers=guest))
+        self.post("list", {}, 401, guest)
+        self.assertEqual(len(self.post("list", {}, auth=auth)["threads"]), 3)
+        self.assertEqual(
+            client.get("/api/me", headers=auth).json()["profile"]["city"], "Chennai"
+        )
+        self.assertEqual(
+            self.post("read", self.key)["messages"][0]["text"], "Something under ₹300"
+        )
+        self.assertEqual(
+            client.post("/api/login", json=self.credentials, headers=guest).status_code,
+            409,
+        )
+
+    def test_only_a_guest_can_be_imported_and_signup_is_atomic(self):
+        body = dict(
+            self.credentials, email=f"{uuid4()}@example.test", profile=self.profile
+        )
+        self.post("append", self.chat)
+        external = token(client.post("/api/eval/token", json=self.profile))
+        for headers in (external, self.auth):
+            self.assertEqual(
+                client.post("/api/signup", json=body, headers=headers).status_code, 409
+            )
+        guest = login()
+        other = new_chat("Supper")
+        self.post("append", other, auth=guest)
+        auth = token(client.post("/api/signup", json=body, headers=guest))
+        self.post("list", {}, 401, guest)
+        self.post("read", self.key, 404, auth)
+        self.assertEqual(
+            self.post("list", {}, auth=auth)["threads"][0]["id"], other["id"]
+        )
+        self.assertEqual(self.post("list", {})["threads"][0]["id"], self.key["id"])
+
+    def test_search_includes_older_messages_and_menu_details_and_is_literal(self):
+        self.post("append", self.chat)
+        for i in range(31):
+            other = new_chat(f"Dinner {i}")
+            other["messages"][1]["details"] = "Dosa"
+            self.post("append", other)
+        for query in ("iDlI", "  ₹300 ", "₹140"):
+            matches = self.post("list", {"query": query})["threads"]
+            self.assertEqual([row["id"] for row in matches], [self.key["id"]])
+        self.assertEqual(self.post("list", {"query": "%"})["threads"], [])
+        self.post("list", {"query": "X" * 101}, 422)
+        page = self.post("list", {"query": "Dosa"})
+        self.assertEqual(
+            len(
+                self.post("list", {"query": "Dosa", "before": page["before"]})[
+                    "threads"
+                ]
+            ),
+            1,
+        )
 
     def test_no_checkout_fields_and_no_invalid_content(self):
         for extra in [

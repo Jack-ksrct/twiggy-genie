@@ -118,6 +118,7 @@ export const line = (d, q) => ({
 export async function api(sessionTag, name, args, onRow) {
   const response = await fetch('/api/genie', {
     method: 'POST',
+    keepalive: name === 'appendChat',
     headers: {
       'Content-Type': 'application/json',
       ...(sessionTag ? { 'x-twiggy-session': sessionTag } : {}),

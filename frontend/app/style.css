@@ -250,7 +250,7 @@ p {
   margin: 0;
 }
 h1 {
-  font: 500 clamp(40px, 4.1vw, 66px)/1.1 var(--serif);
+  font: 500 clamp(40px, 4.1vw, 66px) / 1.1 var(--serif);
   letter-spacing: -0.055em;
   margin: 12px 0;
   text-wrap: balance;
@@ -791,6 +791,47 @@ dialog.chatSidebar {
 }
 .newThread:hover:not(:disabled) {
   color: white;
+}
+.keepGuest,
+.historySearch {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+}
+.keepGuest input {
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  flex: none;
+}
+.historySearch {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 0 12px;
+  color: var(--muted);
+  margin: 0;
+  font-weight: 400;
+}
+.historySearch input {
+  margin: 0;
+  min-width: 0;
+  background: none;
+  padding-inline: 0;
+  border: 0;
+  color: var(--ink);
+}
+.sidebarFoot button {
+  margin-top: 8px;
+}
+@media (max-height: 520px) {
+  .chatSidebar[open] {
+    overflow-y: auto;
+    gap: 10px;
+  }
+  .chatSidebar .threadList {
+    min-height: 135px;
+  }
 }
 .threadList {
   overflow-y: auto;

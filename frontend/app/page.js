@@ -26,8 +26,9 @@ import Genie, { Tiffin } from './Genie'
 import ChatSidebar from './ChatSidebar'
 import {
   historicalMessages,
-  rememberedThread,
   rememberThread,
+  resumeThread,
+  retireMenu,
   transcriptEntry,
 } from './chat-history.mjs'
 import {
@@ -93,7 +94,10 @@ function MealDialog({ title, close, children, className }) {
       ref={ref}
       className={className}
       aria-label={title}
-      onCancel={close}
+      onCancel={(event) => {
+        event.preventDefault()
+        close()
+      }}
       onClick={(e) => {
         if (
           className === 'chatSidebar' &&
@@ -228,7 +232,11 @@ function Account({ email, close, done, history, call }) {
             address: form.get('address'),
             city: form.get('city'),
           }
-        done(await call(signup ? 'signup' : 'login', args))
+        args.keepGuestChats = form.has('keepGuestChats')
+        await done(
+          await call(signup ? 'signup' : 'login', args),
+          args.keepGuestChats,
+        )
       }
     } catch (e) {
       setError(e.message)
@@ -237,13 +245,23 @@ function Account({ email, close, done, history, call }) {
     }
   }
   return (
-    <MealDialog title="Account" close={close}>
+    <MealDialog
+      title="Account"
+      close={() => {
+        if (!waiting) close()
+      }}
+    >
       <form onSubmit={submit}>
         <div className="row">
           <h2>
             {email ? 'Your account' : signup ? 'Create account' : 'Sign in'}
           </h2>
-          <button type="button" aria-label="Close" onClick={close}>
+          <button
+            type="button"
+            aria-label="Close"
+            disabled={waiting}
+            onClick={close}
+          >
             <X />
           </button>
         </div>
@@ -269,7 +287,7 @@ function Account({ email, close, done, history, call }) {
         ) : (
           <>
             <small>
-              New chats are saved to your account. Guest chats stay temporary.
+              Signed-in chats stay in your history until you delete them.
             </small>
             <label>
               Email
@@ -307,9 +325,18 @@ function Account({ email, close, done, history, call }) {
                 </small>
               </>
             )}
+            <label className="keepGuest">
+              <input type="checkbox" name="keepGuestChats" disabled={waiting} />
+              Keep this session’s guest chats in my account
+            </label>
+            <small>
+              Unchecked guest chats won’t be available after sign-in. Your guest
+              cart stays separate.
+            </small>
             <button
               className="link"
               type="button"
+              disabled={waiting}
               onClick={() => {
                 setSignup(!signup)
                 setError('')
@@ -518,7 +545,7 @@ export default function Page() {
     lock = useRef(false)
   function say(text, extra = {}) {
     setMessages((m) => [...m, { text, ...extra }])
-    if (!email) return
+    if (!sessionTag) return
     thread.current ??= { id: crypto.randomUUID(), create: true, queue: [] }
     thread.current.queue.push(transcriptEntry({ text, ...extra }))
   }
@@ -528,7 +555,7 @@ export default function Page() {
     if (!chat?.queue.length) return
     try {
       while (chat.queue.length) {
-        const messages = chat.queue.slice(0, 4)
+        const messages = chat.queue.slice(0, 2)
         await call('appendChat', { id: chat.id, create: chat.create, messages })
         if (thread.current !== chat) return
         chat.queue.splice(0, messages.length)
@@ -538,22 +565,29 @@ export default function Page() {
       setHistoryError('')
     } catch (e) {
       if (thread.current !== chat) return
-      if (e.message === 'CHAT_NOT_FOUND') {
-        // Never recreate a transcript that another tab deleted.
-        thread.current = null
-        rememberThread(sessionTag, null)
+      if (e.message === 'CHAT_NOT_FOUND' && !chat.create) {
+        // Keep only the new turn. Never recreate a transcript deleted elsewhere.
+        const unsaved = chat.queue.length
+        setMessages((list) => list.slice(-unsaved))
+        thread.current = {
+          id: crypto.randomUUID(),
+          create: true,
+          queue: chat.queue,
+        }
         setBefore(null)
-        setHistoryError(
-          'This chat was deleted elsewhere. Your next message starts a new chat.',
-        )
+        await saveChat()
+        if (!thread.current?.queue.length)
+          setHistoryError(
+            'This chat was deleted elsewhere. Your new messages are in a new chat.',
+          )
       } else {
         setHistoryError('Some messages haven’t been saved yet.')
       }
     }
   }
-  function selectThread(tag, id, page) {
+  function selectThread(tag, id, page, remember = true) {
     thread.current = id ? { id, create: false, queue: [] } : null
-    rememberThread(tag, id)
+    if (remember) rememberThread(tag, id)
     setBefore(page?.before ?? null)
     setMessages(page ? historicalMessages(page) : [])
     setHistoryError('')
@@ -660,13 +694,7 @@ export default function Page() {
     }
   }
   function retirePicks() {
-    setMessages((list) =>
-      list.map((m) =>
-        m.picks || m.previews
-          ? { ...m, picks: undefined, previews: undefined, stale: true }
-          : m,
-      ),
-    )
+    setMessages((list) => list.map(retireMenu))
   }
   function updateOrder(next) {
     setOrders((list) =>
@@ -689,7 +717,7 @@ export default function Page() {
     setFilters(me.limits)
     setQuote(null)
   }
-  function load(me, id = null, page = null) {
+  function load(me, id = null, page = null, remember = true) {
     sync(me)
     setEmail(me.email)
     setSessionTag(me.sessionTag)
@@ -697,16 +725,30 @@ export default function Page() {
     setOrders(
       me.orders.filter((o) => !['CANCELLED', 'DELIVERED'].includes(o.status)),
     )
-    selectThread(me.sessionTag, id, page)
+    selectThread(me.sessionTag, id, page, remember)
     setAccount(false)
     setSidebar(false)
     setModal(false)
     setInput('')
     setDrawer(false)
   }
+  async function restore(me, keepGuestChats = false) {
+    const preferred = keepGuestChats ? thread.current?.id : undefined
+    try {
+      const { id, page } = await resumeThread(me.sessionTag, api, preferred)
+      load(me, id, page)
+    } catch (error) {
+      load(me, null, null, error.message === 'CHAT_NOT_FOUND')
+      setHistoryError(
+        error.message === 'CHAT_NOT_FOUND'
+          ? 'That chat was deleted. Open Chat history to choose another.'
+          : 'Couldn’t reopen the last chat. Check Chat history.',
+      )
+    }
+  }
   function reset() {
     run(async () => {
-      if (!sessionTag) return load(await openSession(navigator.locks))
+      if (!sessionTag) return restore(await openSession(navigator.locks))
       if (!canLeaveChat()) return
       if (
         (cart.items.length || drafts.length) &&
@@ -807,6 +849,16 @@ export default function Page() {
     })
   }
   useEffect(() => {
+    if (!historyError) return
+    const warn = (event) => {
+      if (!thread.current?.queue.length) return
+      event.preventDefault()
+      event.returnValue = true
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [historyError])
+  useEffect(() => {
     const changed = (event) => {
       if (event.key === 'twiggy-account-change') window.location.reload()
     }
@@ -820,17 +872,7 @@ export default function Page() {
       sessionStorage.removeItem('twiggy')
     } catch {}
     openSession(navigator.locks)
-      .then(async (me) => {
-        const id = me.email && rememberedThread(me.sessionTag)
-        if (!id) return load(me)
-        try {
-          const page = await api(me.sessionTag, 'readChat', { id })
-          load(me, id, page)
-        } catch {
-          load(me)
-          setHistoryError('Couldn’t reopen the last chat. Check Chat history.')
-        }
-      })
+      .then((me) => restore(me))
       .catch(() => say('Connection failed. Start a new chat to retry.'))
   }, [])
   useEffect(() => {
@@ -1302,6 +1344,7 @@ export default function Page() {
           disabled={busy || !sessionTag}
           className="account"
           onClick={() => {
+            if (!canLeaveChat()) return
             setAccount(true)
             if (email)
               call('me')
@@ -1774,6 +1817,7 @@ export default function Page() {
               reset()
             }}
             signIn={() => {
+              if (!canLeaveChat()) return
               closeHistory()
               setAccount(true)
             }}
@@ -1789,7 +1833,7 @@ export default function Page() {
           call={call}
           email={email}
           close={() => setAccount(false)}
-          done={load}
+          done={restore}
           history={history}
         />
       )}

@@ -17,6 +17,10 @@ class Page(Input):
     before: int | None = Field(default=None, gt=0, le=2**53 - 1)
 
 
+class History(Page):
+    query: str = Field(default="", max_length=100, pattern=r"^[^\x00]*$")
+
+
 class Thread(Input):
     id: Key
 
@@ -37,26 +41,25 @@ class Append(Thread):
     messages: list[Message] = Field(min_length=1, max_length=4)
 
 
-def registered(auth: HTTPAuthorizationCredentials = Depends(HTTPBearer())):
+def web_owner(auth: Annotated[HTTPAuthorizationCredentials, Depends(HTTPBearer())]):
     with store.database().connection() as db:
-        owner = store.owner_for(db, auth.credentials)
-        if not db.execute(
-            "select 1 from accounts where id=%s and email is not null", (owner,)
-        ).fetchone():
-            raise HTTPException(403, "SIGN_IN_REQUIRED")
-        yield db, owner
+        yield db, store.owner_for(db, auth.credentials)
 
 
-Account = Annotated[tuple, Depends(registered, scope="function")]
+Account = Annotated[tuple, Depends(web_owner, scope="function")]
 
 
 @router.post("/list")
-def recent(body: Page, account: Account):
+def recent(body: History, account: Account):
     db, owner = account
+    query = body.query.strip()
     rows = db.execute(
-        """select id, title, updated_at, last_seq from chat_threads
-           where owner=%s and last_seq < %s order by last_seq desc limit 31""",
-        (owner, body.before or 2**53),
+        """select id, title, updated_at, last_seq from chat_threads t
+           where owner=%s and last_seq < %s and (%s = '' or exists (
+               select 1 from chat_messages m where m.thread_id=t.id
+               and strpos(lower(m.body || ' ' || m.details), lower(%s)) > 0
+           )) order by last_seq desc limit 31""",
+        (owner, body.before or 2**53, query, query),
     ).fetchall()
     return {
         "threads": [
