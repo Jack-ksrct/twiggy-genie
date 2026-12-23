@@ -15,7 +15,7 @@ import {
   SlidersHorizontal,
   X,
   Leaf,
-  Soup,
+  PanelLeft,
   Clock3,
   Check,
   LoaderCircle,
@@ -23,6 +23,13 @@ import {
   ShieldCheck,
 } from 'lucide-react'
 import Genie, { Tiffin } from './Genie'
+import ChatSidebar from './ChatSidebar'
+import {
+  historicalMessages,
+  rememberedThread,
+  rememberThread,
+  transcriptEntry,
+} from './chat-history.mjs'
 import {
   cities,
   defaults,
@@ -74,7 +81,7 @@ function DishDetails({ dish }) {
   )
 }
 
-function MealDialog({ title, close, children }) {
+function MealDialog({ title, close, children, className }) {
   const ref = useRef(null)
   useEffect(() => {
     const dialog = ref.current
@@ -82,7 +89,20 @@ function MealDialog({ title, close, children }) {
     return () => dialog.close()
   }, [])
   return (
-    <dialog ref={ref} aria-label={title} onCancel={close}>
+    <dialog
+      ref={ref}
+      className={className}
+      aria-label={title}
+      onCancel={close}
+      onClick={(e) => {
+        if (
+          className === 'chatSidebar' &&
+          e.target === ref.current &&
+          e.clientX > ref.current.getBoundingClientRect().right
+        )
+          close()
+      }}
+    >
       {children}
     </dialog>
   )
@@ -248,6 +268,9 @@ function Account({ email, close, done, history, call }) {
           </>
         ) : (
           <>
+            <small>
+              New chats are saved to your account. Guest chats stay temporary.
+            </small>
             <label>
               Email
               <input name="email" type="email" autoComplete="email" required />
@@ -479,19 +502,107 @@ export default function Page() {
   const [orders, setOrders] = useState([]),
     [trace, setTrace] = useState(''),
     [filters, setFilters] = useState({})
+  const [email, setEmail] = useState(null),
+    [account, setAccount] = useState(false),
+    [history, setHistory] = useState([])
+  const [sidebar, setSidebar] = useState(false)
+  const [before, setBefore] = useState(null)
+  const [historyError, setHistoryError] = useState('')
+  const [loadingEarlier, setLoadingEarlier] = useState(false)
+  const thread = useRef(null)
+  const oldHeight = useRef(null)
+  const pendingOpen = useRef(null)
   const scroll = useRef(),
     latestMenu = useRef(),
     init = useRef(false),
     lock = useRef(false)
-  const say = (text, extra = {}) =>
+  function say(text, extra = {}) {
     setMessages((m) => [...m, { text, ...extra }])
+    if (!email) return
+    thread.current ??= { id: crypto.randomUUID(), create: true, queue: [] }
+    thread.current.queue.push(transcriptEntry({ text, ...extra }))
+  }
   const call = (name, args) => api(sessionTag, name, args)
+  async function saveChat() {
+    const chat = thread.current
+    if (!chat?.queue.length) return
+    try {
+      while (chat.queue.length) {
+        const messages = chat.queue.slice(0, 4)
+        await call('appendChat', { id: chat.id, create: chat.create, messages })
+        if (thread.current !== chat) return
+        chat.queue.splice(0, messages.length)
+        chat.create = false
+        rememberThread(sessionTag, chat.id)
+      }
+      setHistoryError('')
+    } catch (e) {
+      if (thread.current !== chat) return
+      if (e.message === 'CHAT_NOT_FOUND') {
+        // Never recreate a transcript that another tab deleted.
+        thread.current = null
+        rememberThread(sessionTag, null)
+        setBefore(null)
+        setHistoryError(
+          'This chat was deleted elsewhere. Your next message starts a new chat.',
+        )
+      } else {
+        setHistoryError('Some messages haven’t been saved yet.')
+      }
+    }
+  }
+  function selectThread(tag, id, page) {
+    thread.current = id ? { id, create: false, queue: [] } : null
+    rememberThread(tag, id)
+    setBefore(page?.before ?? null)
+    setMessages(page ? historicalMessages(page) : [])
+    setHistoryError('')
+    setQuote(null)
+    setInput('')
+  }
+  function canLeaveChat() {
+    return (
+      !thread.current?.queue.length ||
+      window.confirm('Some messages couldn’t be saved. Leave this chat anyway?')
+    )
+  }
+  async function openChat(id) {
+    if (thread.current?.id === id) return setSidebar(false)
+    if (!canLeaveChat()) return
+    const request = {}
+    pendingOpen.current = request
+    const page = await call('readChat', { id })
+    if (pendingOpen.current !== request) return
+    selectThread(sessionTag, id, page)
+    closeHistory()
+  }
+  function closeHistory() {
+    pendingOpen.current = null
+    setSidebar(false)
+  }
+  async function loadEarlier() {
+    const current = thread.current
+    if (loadingEarlier || !current || !before) return
+    setLoadingEarlier(true)
+    try {
+      const page = await call('readChat', { id: current.id, before })
+      if (thread.current !== current) return
+      oldHeight.current = scroll.current.scrollHeight - scroll.current.scrollTop
+      setMessages((list) => [...historicalMessages(page), ...list])
+      setBefore(page.before)
+      setHistoryError('')
+    } catch {
+      setHistoryError('Couldn’t load earlier messages. Please try again.')
+    } finally {
+      setLoadingEarlier(false)
+    }
+  }
   async function run(fn) {
     if (lock.current) return
     lock.current = true
     setBusy(true)
     try {
-      await fn()
+      if (fn) await fn()
     } catch (e) {
       const message = e.message
       if (/STALE_CART|SWITCH_REQUIRED|ONE_RESTAURANT_ONLY/.test(message)) {
@@ -542,14 +653,12 @@ export default function Page() {
       )
       setDrawer(false)
     } finally {
+      await saveChat()
       setBusy(false)
       lock.current = false
       setTrace('')
     }
   }
-  const [email, setEmail] = useState(null),
-    [account, setAccount] = useState(false),
-    [history, setHistory] = useState([])
   function retirePicks() {
     setMessages((list) =>
       list.map((m) =>
@@ -580,7 +689,7 @@ export default function Page() {
     setFilters(me.limits)
     setQuote(null)
   }
-  function load(me) {
+  function load(me, id = null, page = null) {
     sync(me)
     setEmail(me.email)
     setSessionTag(me.sessionTag)
@@ -588,9 +697,9 @@ export default function Page() {
     setOrders(
       me.orders.filter((o) => !['CANCELLED', 'DELIVERED'].includes(o.status)),
     )
-    setQuote(null)
-    setMessages([])
+    selectThread(me.sessionTag, id, page)
     setAccount(false)
+    setSidebar(false)
     setModal(false)
     setInput('')
     setDrawer(false)
@@ -598,10 +707,11 @@ export default function Page() {
   function reset() {
     run(async () => {
       if (!sessionTag) return load(await openSession(navigator.locks))
+      if (!canLeaveChat()) return
       if (
         (cart.items.length || drafts.length) &&
         !window.confirm(
-          'Clear this chat and all restaurant selections? Your saved preferences and orders will stay.',
+          'Start a new chat and clear all restaurant selections? Saved chats, preferences and orders will stay.',
         )
       )
         return
@@ -710,17 +820,38 @@ export default function Page() {
       sessionStorage.removeItem('twiggy')
     } catch {}
     openSession(navigator.locks)
-      .then(load)
+      .then(async (me) => {
+        const id = me.email && rememberedThread(me.sessionTag)
+        if (!id) return load(me)
+        try {
+          const page = await api(me.sessionTag, 'readChat', { id })
+          load(me, id, page)
+        } catch {
+          load(me)
+          setHistoryError('Couldn’t reopen the last chat. Check Chat history.')
+        }
+      })
       .catch(() => say('Connection failed. Start a new chat to retry.'))
   }, [])
   useEffect(() => {
     const history = scroll.current
     if (!history) return
+    if (!messages.length && !orders.length) {
+      history.scrollTop = 0
+      return
+    }
+    if (oldHeight.current !== null) {
+      history.scrollTop = history.scrollHeight - oldHeight.current
+      oldHeight.current = null
+      return
+    }
     // Keep the speaker and the first dish visible when a reply fills the chat.
     const menu = latestMenu.current
     if (!busy && menu)
       history.scrollTop +=
-        menu.getBoundingClientRect().top - history.getBoundingClientRect().top - 12
+        menu.getBoundingClientRect().top -
+        history.getBoundingClientRect().top -
+        12
     else history.scrollTop = history.scrollHeight
   }, [messages, busy, trace])
   const activeIds = orders
@@ -936,6 +1067,7 @@ export default function Page() {
     setDrawer(false)
     run(async () => {
       say(text, { user: true })
+      await saveChat()
       const t = text.toLowerCase().replace(/[.!?]+$/, '')
       if (/^(yes|confirm|yes please|place order)$/.test(t)) return confirm()
       if (
@@ -1147,7 +1279,7 @@ export default function Page() {
           disabled={busy}
           className="new"
           aria-label="New chat"
-          title="Clear chat and restaurant selections"
+          title="Start a new chat"
           onClick={reset}
         >
           <Plus size={17} /> <span>New chat</span>
@@ -1183,9 +1315,17 @@ export default function Page() {
       <main>
         <section className="chat" aria-label="Genie chat">
           <div className="chathead">
-            <div className="online">
-              <Soup size={18} /> Genie chat
-            </div>
+            <button
+              className="online"
+              aria-label="Genie chat history"
+              title="Open chat history"
+              aria-haspopup="dialog"
+              aria-expanded={sidebar}
+              disabled={busy || !sessionTag || loadingEarlier}
+              onClick={() => setSidebar(true)}
+            >
+              <PanelLeft size={19} /> <span>Genie chat</span>
+            </button>
             {cityButton}
             {preferences}
           </div>
@@ -1207,6 +1347,18 @@ export default function Page() {
               >
                 Clear filters
               </button>
+            </div>
+          )}
+          {historyError && (
+            <div className="historyWarning" role="status">
+              {historyError}
+              {thread.current?.queue.length ? (
+                <button disabled={busy} onClick={() => run()}>
+                  Retry save
+                </button>
+              ) : (
+                <button onClick={() => setHistoryError('')}>Dismiss</button>
+              )}
             </div>
           )}
           <div className="history" aria-live="polite" ref={scroll}>
@@ -1241,6 +1393,15 @@ export default function Page() {
               </div>
             ) : (
               <div className="thread">
+                {before && (
+                  <button
+                    className="link"
+                    disabled={loadingEarlier || busy}
+                    onClick={loadEarlier}
+                  >
+                    {loadingEarlier ? 'Loading…' : 'Load earlier messages'}
+                  </button>
+                )}
                 {messages.map((m, i) =>
                   m.user ? (
                     <div className="user" key={i}>
@@ -1259,6 +1420,9 @@ export default function Page() {
                       <div>
                         <strong className="speaker">Genie</strong>
                         {m.text}
+                        {m.details && (
+                          <div className="savedDetails">{m.details}</div>
+                        )}
                         {m.followUp && i === messages.length - 1 && (
                           <div>
                             <button
@@ -1349,6 +1513,12 @@ export default function Page() {
                       </div>
                     </article>
                   ),
+                )}
+                {messages.at(-1)?.saved && (
+                  <small className="savedNotice">
+                    Your current cart and filters still apply. Search again for
+                    live prices and availability.
+                  </small>
                 )}
                 {busy && (
                   <small className="progress" role="status">
@@ -1588,6 +1758,32 @@ export default function Page() {
           </footer>
         </aside>
       </main>
+      {sidebar && (
+        <MealDialog
+          title="Chat history"
+          className="chatSidebar"
+          close={closeHistory}
+        >
+          <ChatSidebar
+            email={email}
+            tag={sessionTag}
+            current={thread.current?.id}
+            close={closeHistory}
+            newChat={() => {
+              closeHistory()
+              reset()
+            }}
+            signIn={() => {
+              closeHistory()
+              setAccount(true)
+            }}
+            open={openChat}
+            removed={(id) => {
+              if (thread.current?.id === id) selectThread(sessionTag, null)
+            }}
+          />
+        </MealDialog>
+      )}
       {account && (
         <Account
           call={call}

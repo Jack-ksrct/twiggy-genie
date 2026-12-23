@@ -40,6 +40,18 @@ create table if not exists orders(
  next_due double precision);
 create index if not exists due_idx on orders(next_due);
 create index if not exists owner_idx on orders(owner, created desc);
+create table if not exists chat_threads(
+ id uuid primary key, owner text not null references accounts on delete cascade,
+ title text, updated_at timestamptz not null default now(),
+ last_seq bigint not null default 0);
+create index if not exists chat_recent_idx on chat_threads(owner, last_seq desc);
+create table if not exists chat_messages(
+ thread_id uuid not null references chat_threads on delete cascade,
+ message_id uuid not null, seq bigserial primary key,
+ author text not null check (author in ('user','genie')),
+ body text not null, details text not null,
+ unique(thread_id, message_id));
+create index if not exists chat_messages_idx on chat_messages(thread_id, seq desc);
 create table if not exists approvals(
  quote_id text primary key, owner text not null references accounts, source text not null,
  approved_at timestamptz default now(), extra_at timestamptz, consumed boolean default false);

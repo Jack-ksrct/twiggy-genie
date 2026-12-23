@@ -150,6 +150,14 @@ aside {
 .online {
   gap: 8px;
   font-weight: 600;
+  min-height: 38px;
+  padding-inline: 8px;
+  margin-left: -8px;
+  border-radius: 10px;
+  white-space: nowrap;
+}
+.online:hover {
+  background: var(--soft);
 }
 .online svg {
   color: var(--accent);
@@ -752,6 +760,151 @@ dialog h2 {
   font: bold 26px var(--serif);
   letter-spacing: -0.8px;
 }
+dialog.chatSidebar {
+  margin: 0;
+  inset: 0 auto 0 0;
+  width: min(374px, 94vw);
+  height: 100dvh;
+  max-height: 100dvh;
+  padding: 22px 18px max(18px, env(safe-area-inset-bottom));
+  border-radius: 0 20px 20px 0;
+  overflow: hidden;
+}
+.chatSidebar[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.sidebarTitle {
+  gap: 9px;
+}
+.sidebarTitle h2 {
+  flex: 1;
+  margin: 0;
+}
+.newThread {
+  background: var(--accent);
+  color: white;
+  min-height: 44px;
+  border-radius: 13px;
+  font-weight: 600;
+}
+.newThread:hover:not(:disabled) {
+  color: white;
+}
+.threadList {
+  overflow-y: auto;
+  min-height: 0;
+  flex: 1;
+}
+.recentLabel {
+  margin: 0 10px 8px;
+  font-weight: 600;
+}
+.threadRow {
+  display: flex;
+  align-items: center;
+  border-radius: 13px;
+  margin-bottom: 4px;
+}
+.threadRow:hover {
+  background: #f6f1e9;
+}
+.threadRow.current {
+  background: var(--soft);
+  color: var(--accent);
+}
+.threadOpen {
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-start;
+  gap: 11px;
+  text-align: left;
+  padding: 12px 0 12px 12px;
+}
+.threadOpen svg {
+  flex: none;
+}
+.threadOpen span {
+  min-width: 0;
+}
+.threadOpen strong {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  font-size: 14px;
+}
+.threadOpen small {
+  font-size: 12px;
+  margin-top: 3px;
+}
+.threadDelete {
+  width: 40px;
+  height: 40px;
+  color: var(--muted);
+}
+.removeThread {
+  padding: 14px;
+  color: var(--ink);
+}
+.removeThread button {
+  margin: 12px 18px 0 0;
+  font-weight: 600;
+}
+.removeThread button:last-child {
+  color: var(--accent);
+}
+.chatEmpty {
+  margin-block: auto;
+  text-align: center;
+  padding: 28px 12px;
+}
+.chatEmpty svg {
+  color: var(--accent);
+}
+.chatEmpty h3 {
+  margin: 12px 0 6px;
+}
+.chatEmpty p {
+  margin: 0 0 12px;
+  color: var(--muted);
+  line-height: 1.55;
+  font-size: 14px;
+}
+.sidebarFoot {
+  padding: 14px 8px 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.sidebarFoot strong {
+  display: block;
+  margin-bottom: 8px;
+  color: var(--ink);
+}
+.historyWarning {
+  background: var(--soft);
+  padding: 9px 20px;
+  font-size: 13px;
+}
+.historyWarning button {
+  margin-left: 10px;
+  text-decoration: underline;
+}
+.savedDetails {
+  margin-top: 8px;
+  padding: 8px 12px;
+  border-left: 3px solid var(--line);
+  color: var(--muted);
+  font-size: 14px;
+  white-space: pre-line;
+}
+.savedNotice {
+  border-top: 1px solid var(--line);
+  padding: 12px 0;
+  margin-bottom: 12px;
+  text-align: center;
+}
 .coords {
   display: flex;
   gap: 10px;
@@ -1054,8 +1207,13 @@ aside,
   .chathead {
     justify-content: flex-end;
   }
-  .online {
+  .online span {
     display: none;
+  }
+  .online {
+    margin-left: -6px;
+    padding: 0 5px;
+    min-width: 32px;
   }
   .prefs {
     min-width: 0;

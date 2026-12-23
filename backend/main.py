@@ -19,7 +19,7 @@ from psycopg_pool import PoolTimeout
 from pydantic import Field, StrictBool, StrictInt
 from starlette.concurrency import run_in_threadpool
 
-from . import contracts, store
+from . import chats, contracts, store
 from .commerce import (
     IST,
     Input,
@@ -37,6 +37,7 @@ from .commerce import (
 )
 
 app = FastAPI(title="Twiggy Genie • simulation")
+app.include_router(chats.router)
 logger = logging.getLogger(__name__)
 lock = RLock()
 

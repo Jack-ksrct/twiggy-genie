@@ -64,10 +64,36 @@ const account = await post('signup', { ...credentials, profile })
 assert.deepEqual(account.profile.allergens, ['peanut'])
 assert.equal(account.token, undefined)
 assert.ok(account.sessionTag)
+const chat = {
+  id: randomUUID(),
+  create: true,
+  messages: [
+    { id: randomUUID(), author: 'user', text: 'Meals under ₹300' },
+    {
+      id: randomUUID(),
+      author: 'genie',
+      text: 'Here are the matching dishes.',
+    },
+  ],
+}
+await post('appendChat', chat)
+await post('appendChat', chat)
 await post('logout')
 await post('me', {}, 401)
 await post('login', credentials)
 assert.notEqual(sessionTag, account.sessionTag)
+const chats = await post('listChats', {})
+assert.equal(chats.threads.length, 1)
+assert.equal(chats.threads[0].title, chat.messages[0].text)
+const key = { id: chat.id }
+const restoredChat = await post('readChat', key)
+assert.deepEqual(
+  restoredChat.messages.map((m) => m.text),
+  chat.messages.map((m) => m.text),
+)
+await post('deleteChat', key)
+assert.deepEqual((await post('listChats', {})).threads, [])
+console.log('Signed-in history, duplicate retry, re-login and delete passed')
 assert.equal((await post('me')).profile.address, 'Demo')
 const result = await post('turn', {
   text: 'Mujhe kuch teekha 300 ke andar dikhao',

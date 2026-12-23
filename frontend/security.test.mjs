@@ -16,6 +16,39 @@ import {
   rank,
 } from './app/agent.mjs'
 import { runTurn } from './app/api/genie/planner.mjs'
+import { historicalMessages, transcriptEntry } from './app/chat-history.mjs'
+
+test('restored messages show dish summaries without live prices or actions', () => {
+  const pick = {
+    name: 'Dosa',
+    r: { name: 'Demo House' },
+    servings: 2,
+    total_paise: 22500,
+  }
+  const saved = transcriptEntry({
+    text: 'Review your bill',
+    picks: [pick],
+    bill: {
+      ...pick,
+      items: [{ name: 'Idli', price: 80, quantity: 1 }],
+      destination: 'Private address',
+      confirmation_id: 'private-quote',
+    },
+  })
+  assert.match(saved.details, /2 × Dosa · Demo House · ₹225/)
+  assert.match(saved.details, /1 × Idli · ₹80/)
+  assert.doesNotMatch(JSON.stringify(saved), /Private address|private-quote/)
+  const history = historicalMessages({
+    messages: [{ ...saved, picks: [pick], followUp: 'Yes', quote: {} }],
+  })
+  assert.equal(latestPick(history, 0), undefined)
+  assert.deepEqual(Object.keys(history[0]).sort(), [
+    'details',
+    'saved',
+    'text',
+    'user',
+  ])
+})
 
 test('casual greetings do not become required dish names', () => {
   const dish = {

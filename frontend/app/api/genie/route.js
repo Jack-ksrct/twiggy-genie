@@ -5,6 +5,12 @@ import { runTurn, invoke } from './planner.mjs'
 
 const secure = process.env.COOKIE_SECURE === '1'
 const cookie = secure ? '__Host-twiggy_session' : 'twiggy_session'
+const chatRoutes = new Map([
+  ['listChats', 'list'],
+  ['readChat', 'read'],
+  ['appendChat', 'append'],
+  ['deleteChat', 'delete'],
+])
 // Bind each tab to its current cookie without giving JavaScript a bearer token.
 const sessionTag = (value) =>
   createHash('sha256')
@@ -73,6 +79,11 @@ export async function POST(request) {
       const me = await rest('/api/me', 'GET', undefined, auth)
       return Response.json({ ...me, sessionTag: sessionTag(token) })
     }
+    const chatRoute = chatRoutes.get(name)
+    if (chatRoute)
+      return Response.json(
+        await rest('/api/chat/' + chatRoute, 'POST', args, auth),
+      )
     if (
       [
         'profile',
@@ -196,7 +207,7 @@ export async function POST(request) {
       )
     const message = error.message.replaceAll('"', '')
     const safe = message.match(
-      /Invalid email or password|Account already exists|Invalid or expired token|BUDGET_EXCEEDED|PREVIEW_REQUIRED|BILL_CHANGED|UNAVAILABLE|RESTRICTED|TOO_LATE_TO_CANCEL|ETA_EXCEEDED|APPROVAL_REQUIRED|STALE_CART|SWITCH_REQUIRED|QUANTITY_LIMIT|ONE_RESTAURANT_ONLY/i,
+      /CHAT_NOT_FOUND|SIGN_IN_REQUIRED|Invalid email or password|Account already exists|Invalid or expired token|BUDGET_EXCEEDED|PREVIEW_REQUIRED|BILL_CHANGED|UNAVAILABLE|RESTRICTED|TOO_LATE_TO_CANCEL|ETA_EXCEEDED|APPROVAL_REQUIRED|STALE_CART|SWITCH_REQUIRED|QUANTITY_LIMIT|ONE_RESTAURANT_ONLY/i,
     )
     return Response.json(
       {
