@@ -30,6 +30,7 @@ import {
   rememberThread,
   resumeThread,
   retireMenu,
+  savedDishes,
   transcriptEntry,
 } from './chat-history.mjs'
 import {
@@ -65,6 +66,41 @@ const orderLabels = {
   OUT_FOR_DELIVERY: 'On the way',
   DELIVERED: 'Delivered',
   CANCELLED: 'Cancelled',
+}
+
+function SavedDetails({ details, busy, onCheck }) {
+  const meals = savedDishes(details)
+  if (!meals.length) return <div className="savedDetails">{details}</div>
+  return (
+    <div className="savedMenu">
+      <small>
+        Saved prices · Check availability to see today’s price and add a dish.
+      </small>
+      {meals.map(({ name, restaurant, servings, previousPrice }, index) => (
+        <div className="dish savedDish" key={index}>
+          <div>
+            <strong>
+              {servings > 1 ? servings + ' × ' : ''}
+              {name}
+            </strong>
+            <small>
+              {restaurant} · Previously {previousPrice}
+            </small>
+          </div>
+          <button
+            type="button"
+            disabled={busy}
+            aria-label={
+              'Check availability for ' + name + ' from ' + restaurant
+            }
+            onClick={() => onCheck({ name, restaurant, servings })}
+          >
+            Check availability
+          </button>
+        </div>
+      ))}
+    </div>
+  )
 }
 
 function DishDetails({ dish }) {
@@ -696,6 +732,22 @@ export default function Page() {
   }
   function retirePicks() {
     setMessages((list) => list.map(retireMenu))
+  }
+  function checkSavedDish(dish) {
+    run(async () => {
+      setTrace('Checking the current menu at ' + dish.restaurant + '…')
+      const result = await call('refreshDish', {
+        ...dish,
+        version: cart.version,
+      })
+      retirePicks()
+      say(result.message, {
+        search: true,
+        picks: result.picks,
+        followUp: result.followUp,
+        tools: result.trace.join(' → '),
+      })
+    })
   }
   function updateOrder(next) {
     setHistory((list) =>
@@ -1478,7 +1530,11 @@ export default function Page() {
                         <strong className="speaker">Genie</strong>
                         {m.text}
                         {m.details && (
-                          <div className="savedDetails">{m.details}</div>
+                          <SavedDetails
+                            details={m.details}
+                            busy={busy}
+                            onCheck={checkSavedDish}
+                          />
                         )}
                         {m.followUp && i === messages.length - 1 && (
                           <div>
@@ -1580,8 +1636,7 @@ export default function Page() {
                 )}
                 {messages.at(-1)?.saved && (
                   <small className="savedNotice">
-                    Your current cart and filters still apply. Search again for
-                    live prices and availability.
+                    Saved chat · Your current cart and filters still apply.
                   </small>
                 )}
                 {busy && (

@@ -63,7 +63,7 @@ Guest chats survive refresh and **New chat** for the current session (up to 12 h
 
 History belongs to the database used by this installation. Reuse that database across releases and configure backups. A new hosted database starts empty. Recovery is unavailable for messages that were never saved, including guest chats lost before this feature was added.
 
-Earlier recommendations and bills are text snapshots. Opening a chat keeps the current cart, meal preferences and filters. Search again for live menu options and review the current bill to confirm an order. To remove a conversation, select the trash icon and confirm **Delete chat**. This keeps your orders and cart. Avoid putting sensitive information in messages.
+Opening a chat keeps your current cart, preferences and filters. Older suggestions show their previous price. Choose **Check availability** beside a dish to look it up at the same restaurant. Genie displays the current eligible choices and their **Add** buttons. If that kitchen is unavailable, you can search other menus. Saved bills never authorize checkout. To remove a conversation, select the trash icon and confirm **Delete chat**. This keeps your orders and cart. Avoid putting sensitive information in messages.
 
 ## External MCP client
 

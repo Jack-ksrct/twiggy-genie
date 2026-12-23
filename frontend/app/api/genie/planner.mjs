@@ -6,6 +6,7 @@ import {
   foodQuery,
   mealPreferences,
   parse,
+  matches,
   rank,
   line,
   money,
@@ -15,6 +16,111 @@ export async function invoke(client, name, args = {}) {
   const r = await client.callTool({ name, arguments: args })
   if (r.isError) throw Error(r.content[0].text)
   return r.structuredContent ?? JSON.parse(r.content[0].text)
+}
+
+// An old chat can request a lookup, never a write. Some restaurants use the
+// same display name for different menu IDs. Show each eligible row separately.
+export async function refreshDish(
+  auth,
+  { name, restaurant, servings, version },
+) {
+  if (
+    ![name, restaurant].every(
+      (value) =>
+        typeof value === 'string' && value.trim() && value.length <= 120,
+    ) ||
+    !Number.isInteger(servings) ||
+    servings < 1 ||
+    servings > 99
+  )
+    throw Error('Invalid saved dish')
+  const me = await rest('/api/me', 'GET', undefined, auth)
+  if (me.cart.version !== version) throw Error('STALE_CART')
+  const client = await connect(auth, true)
+  const trace = ['search_restaurants']
+  try {
+    const { restaurants, upcoming } = await invoke(
+      client,
+      'search_restaurants',
+      {
+        query: restaurant,
+        include_upcoming: true,
+      },
+    )
+    if (upcoming) {
+      const opening = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'Asia/Kolkata',
+        hour: 'numeric',
+        minute: '2-digit',
+      }).format(new Date(upcoming.opens_at))
+      return {
+        trace,
+        message:
+          'Kitchens in ' +
+          me.profile.city +
+          ' are closed. Check again after ' +
+          opening +
+          ' IST to add this dish.',
+      }
+    }
+    const unavailable = {
+      trace,
+      message:
+        name +
+        ' from ' +
+        restaurant +
+        ' isn’t available in ' +
+        me.profile.city +
+        ' right now with your current preferences and limits. Your cart is unchanged.',
+      followUp: 'Show me top rated dishes',
+    }
+    const kitchens = restaurants.filter((r) => r.name === restaurant)
+    if (kitchens.length !== 1) return unavailable
+    const r = kitchens[0]
+    trace.push('get_menu')
+    const { dishes } = await invoke(client, 'get_menu', { restaurant_id: r.id })
+    const maximum =
+      me.profile.budget == null
+        ? Infinity
+        : me.profile.budget * 100 - Number(!!me.profile.exclusive)
+    const cap = Math.min(me.limits.cap ?? Infinity, maximum)
+    const cart = [me.cart, ...me.drafts].find(
+      (b) => b.items[0]?.restaurant_id === r.id,
+    )
+    const picks = dishes
+      .filter(
+        (d) =>
+          d.restaurant_id === r.id && d.name === name && matches(d, me.limits),
+      )
+      .map((d) => ({
+        ...d,
+        r,
+        servings,
+        total_paise: d.price * servings * 105 + 2000,
+      }))
+      .filter((d) => {
+        const existing =
+          cart?.items.find((line) => line.id === d.id)?.quantity ?? 0
+        const subtotal = (cart?.subtotal_paise ?? 0) + d.price * servings * 100
+        return (
+          existing + servings <= 99 &&
+          d.total_paise <= cap &&
+          subtotal + Math.floor(subtotal / 20) + 2000 <= maximum
+        )
+      })
+    if (!picks.length) return unavailable
+    return {
+      trace,
+      picks,
+      message:
+        (picks.length === 1
+          ? 'Available now. Select Add to put this dish in your cart.'
+          : 'This kitchen has several dishes with that name. Choose the one you want.') +
+        ' Current prices include tax and delivery.',
+    }
+  } finally {
+    await client.close()
+  }
 }
 
 async function interpret(text) {

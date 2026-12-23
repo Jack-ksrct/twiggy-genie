@@ -936,6 +936,24 @@ dialog.chatSidebar {
   margin-left: 10px;
   text-decoration: underline;
 }
+.savedMenu > small {
+  display: block;
+  margin-top: 10px;
+  color: var(--muted);
+}
+.savedMenu .savedDish {
+  flex-wrap: wrap;
+  padding: 11px 14px;
+}
+.savedDish > div {
+  min-width: 0;
+  flex: 1 1 190px;
+  overflow-wrap: anywhere;
+}
+.savedMenu .savedDish button {
+  min-height: 40px;
+  padding-inline: 12px;
+}
 .savedDetails {
   margin-top: 8px;
   padding: 8px 12px;

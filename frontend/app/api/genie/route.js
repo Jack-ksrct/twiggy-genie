@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { createHash } from 'node:crypto'
 import { connect, rest } from './client.mjs'
-import { runTurn, invoke } from './planner.mjs'
+import { runTurn, invoke, refreshDish } from './planner.mjs'
 
 const secure = process.env.COOKIE_SECURE === '1'
 const cookie = secure ? '__Host-twiggy_session' : 'twiggy_session'
@@ -105,6 +105,7 @@ export async function POST(request) {
         'quantity',
         'add_to_cart',
         'turn',
+        'refreshDish',
         'preview_order',
         'clearSearch',
       ].includes(name) &&
@@ -113,6 +114,8 @@ export async function POST(request) {
       return Response.json({ error: 'STALE_CART' }, { status: 409 })
     if (name === 'profile')
       return Response.json(await rest('/api/profile', 'PUT', args, auth))
+    if (name === 'refreshDish')
+      return Response.json(await refreshDish(auth, args))
     if (name === 'draft')
       return Response.json(await rest('/api/cart/draft', 'POST', args, auth))
     if (name === 'reset')

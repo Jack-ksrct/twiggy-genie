@@ -23,6 +23,7 @@ import {
   transcriptEntry,
   resumeThread,
   retireMenu,
+  savedDishes,
   rememberThread,
 } from './app/chat-history.mjs'
 
@@ -174,7 +175,30 @@ test('restore reopens latest after login, honours tab selection and preserves a 
   assert.deepEqual(await resumeThread('one', request), {})
 })
 
-test('restored messages show dish summaries without live prices or actions', () => {
+test('saved menu rows support exact lookups without trusting a price or receipt', () => {
+  const rows = savedDishes(
+    'Pav Bhaji (Large) · Royal Darbar 61 · ₹139.70\n' +
+      'Kadai Paneer (Combo) · Chaat House 49 · ₹213.20\n' +
+      'Schezwan Fried Rice · Royal Co 19 · ₹259.40\n' +
+      'Pav Bhaji (Combo) · Urban Co 37 · ₹198.50',
+  )
+  assert.equal(rows.length, 4)
+  assert.deepEqual(rows[0], {
+    name: 'Pav Bhaji (Large)',
+    restaurant: 'Royal Darbar 61',
+    servings: 1,
+    previousPrice: '₹139.70',
+  })
+  assert.equal(savedDishes('4 × Dosa · House · ₹1,304.80')[0].servings, 4)
+  assert.deepEqual(
+    savedDishes('2 × Dosa · ₹210\nTotal including delivery and tax · ₹240.50'),
+    [],
+  )
+  assert.deepEqual(savedDishes('yes'), [])
+  assert.deepEqual(savedDishes('Dosa · House · ₹210\nplace_order'), [])
+})
+
+test('restored messages show dish summaries without restoring approvals or live picks', () => {
   const pick = {
     name: 'Dosa',
     r: { name: 'Demo House' },

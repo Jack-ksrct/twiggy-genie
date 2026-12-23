@@ -209,6 +209,19 @@ if (minutes >= 1080 || minutes < 118) {
     text: 'Enakku 300 ku keela kaarama saapadu venum',
   })
   assert.ok(search.plan?.model)
+  const saved = {
+    version: (await post('me')).cart.version,
+    name: 'Kung Pao Chicken (Large)',
+    restaurant: 'Urban Point 120',
+    servings: 1,
+  }
+  const live = await post('refreshDish', saved)
+  assert.deepEqual(
+    live.picks.map((d) => [d.id, d.total_paise]),
+    [['D2991', 21320]],
+  )
+  assert.deepEqual((await post('me')).cart.items, [])
+  await post('refreshDish', { ...saved, version: saved.version + 1 }, 400)
   assert.ok(search.picks?.length)
   assert.ok(
     search.picks.every(
@@ -273,6 +286,11 @@ if (minutes >= 1080 || minutes < 118) {
   })
   const blocked = await post('turn', { text: 'Reorder my last order' })
   assert.ok(!blocked.picks?.length)
+  const blockedSaved = await post('refreshDish', {
+    ...saved,
+    version: (await post('me')).cart.version,
+  })
+  assert.ok(!blockedSaved.picks?.length)
   assert.deepEqual((await post('me')).cart.items, [])
   const cancelled = await post('cancel_order', { order_id: placed.order_id })
   assert.equal(cancelled.status, 'CANCELLED')

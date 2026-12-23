@@ -1,6 +1,6 @@
 // Real Qwen and MCP, isolated database, fixed 19:00 restaurant clock.
 import assert from 'node:assert/strict'
-import { runTurn, invoke } from './app/api/genie/planner.mjs'
+import { runTurn, invoke, refreshDish } from './app/api/genie/planner.mjs'
 import { rest, connect } from './app/api/genie/client.mjs'
 import { line } from './app/agent.mjs'
 
@@ -239,6 +239,65 @@ try {
   assert.equal(isolated.picks, undefined)
   console.log(
     'Tanglish, personalization, cancellation, new exclusions and account isolation passed',
+  )
+  const bhaji = {
+    name: 'Pav Bhaji (Large)',
+    restaurant: 'Royal Darbar 61',
+    servings: 1,
+    version: 0,
+  }
+  const bengaluru =
+    'Bearer ' +
+    (
+      await rest(
+        '/api/guest',
+        'POST',
+        {
+          city: 'Bengaluru',
+          diet: 'veg',
+          budget: 500,
+          allergens: [],
+        },
+        '',
+      )
+    ).token
+  const old = await refreshDish(bengaluru, { ...bhaji, total_paise: 1 })
+  assert.deepEqual(
+    old.picks.map((d) => [d.id, d.total_paise]),
+    [['D1511', 13970]],
+  )
+  const rice = await refreshDish(bengaluru, {
+    ...bhaji,
+    name: 'Schezwan Fried Rice',
+    restaurant: 'Royal Co 19',
+  })
+  assert.deepEqual(rice.picks.map((d) => d.id).sort(), [
+    'D0452',
+    'D0453',
+    'D0455',
+  ])
+  assert.ok(!(await refreshDish(bengaluru, { ...bhaji, servings: 5 })).picks)
+  assert.ok(
+    !(await refreshDish(bengaluru, { ...bhaji, restaurant: 'Royal Co 19' }))
+      .picks,
+  )
+  await assert.rejects(
+    refreshDish(bengaluru, { ...bhaji, version: 2 }),
+    /STALE_CART/,
+  )
+  assert.deepEqual(
+    (await rest('/api/me', 'GET', undefined, bengaluru)).cart.items,
+    [],
+  )
+  const restricted = await refreshDish(auth, {
+    name: 'Kung Pao Chicken (Large)',
+    restaurant: 'Urban Point 120',
+    servings: 1,
+    version: fresh.cart.version,
+  })
+  assert.ok(!restricted.picks)
+  console.log(
+    'Historic menu, price recalculation, duplicate names, restrictions and unchanged cart passed',
   )
 } finally {
   await client.close()

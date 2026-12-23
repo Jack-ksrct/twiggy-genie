@@ -1,5 +1,28 @@
 import { money } from './agent.mjs'
 
+// Older transcripts only contain display text. Use the two names and count
+// strictly as search terms. Never turn a saved price or receipt into a cart line.
+export function savedDishes(details) {
+  if (!details) return []
+  const rows = details.split('\n')
+  if (rows.length > 4) return []
+  const result = []
+  for (const row of rows) {
+    const match = row.match(
+      /^(?:([1-9]\d?) × )?([^·\n]{1,120}) · ([^·\n]{1,120}) · (₹\d[\d,]*(?:\.\d{2})?)$/,
+    )
+    if (!match) return []
+    const [, count, name, restaurant, previousPrice] = match
+    result.push({
+      name,
+      restaurant,
+      servings: Number(count || 1),
+      previousPrice,
+    })
+  }
+  return result
+}
+
 // Store just the transcript and a readable price snapshot. No live controls,
 // order authorizations, delivery addresses or tool arguments survive a reload.
 function summary({ picks, previews, bill }) {
