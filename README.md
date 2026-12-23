@@ -37,6 +37,8 @@ Use the same Windows account for setup and subsequent starts. Startup restricts 
 7. Use **Clear filters** or type “clear filters” to remove the chat price, time and spice limits. Your cart, saved restaurant selections, diet, allergens and profile maximum stay in place. You’ll need a fresh bill before you can confirm. If a search finds nothing, “add the first one” asks which meal to look up.
 8. After checking out at two restaurants, look for both active orders in chat. Each has its own status, total and cancellation window. Type “track my orders” to refresh them. Only the selected order is cancelled.
 
+Use **+** or **−** beside a dish to change just that quantity. The rows keep their order across edits, reloads and restaurant switches. **Your cart** counts active servings and **Saved for later** counts saved servings. Each bill includes one delivery fee. Editing a reviewed bill requires a fresh review.
+
 **Non-veg** shows dishes tagged as meat or seafood and excludes egg-only and vegetarian dishes. **All dishes** includes all three categories and still respects allergen exclusions. A new search budget or a preference reset clears earlier budget approvals. Emptying, discarding or checking out a restaurant’s cart clears its approval.
 
 The catalog follows real IST hours. The supplied restaurants operate from 10:00 to 23:00 or from 18:00 to 02:00. All kitchens are closed from 02:00 until 10:00 IST. Each suggestion shows the menu price, 5% tax and a provisional ₹20 delivery fee for the displayed quantity. For example, Tiffin Junction 90 lists Medu Vada (Special) at ₹341. Its ₹378.05 total includes ₹17.05 tax and ₹20 delivery. Exclusions are based on catalog tags and ingredient clues. This dataset cannot verify real-world ingredients or cross-contact.
@@ -56,7 +58,7 @@ Configure Streamable HTTP at `$base/mcp` with the header `Authorization: Bearer 
 Browser sessions and external MCP tokens are separate. After upgrading from an earlier version, reload your browser and sign in again. Issue a new evaluation token for each external test identity. Registered accounts and order history persist. Use demo data only.
 
 - search_restaurants and get_menu find eligible options. Set explain_servings on search_restaurants to an integer from 1 to 99 for citywide estimates of the lowest total, fastest option within budget and cheapest option within the requested time. The estimates use equal servings of one eligible dish, independent of the cart and any restaurant search terms. No cart changes occur.
-- add_to_cart and view_cart manage the bill. Web replacements, removals and swaps use authenticated PUT /api/cart.
+- `add_to_cart` and `view_cart` manage the bill. The web app sends the cart version, restaurant, dish and new quantity to authenticated `PATCH /api/cart`. Zero removes that dish. Whole-cart replacements and swaps use `PUT /api/cart`.
 - External clients can pass the latest cart `version` to `add_to_cart` and `preview_order` to reject a stale change. The web app supplies it automatically.
 - preview_order creates a confirmation_id. Ask the customer before calling place_order with that ID. An external evaluation host attests consent through this call. If second_confirmation is true, ask again and retry with high_value_approved=true. The web client records approval separately.
 - track_order and cancel_order take order_id.
@@ -78,22 +80,22 @@ The evaluation starts its own server on port 8011 with a fixed restaurant clock 
 
 | Local run | Result |
 |---|---:|
-| Backend tests | 46/46 |
-| Gateway, session and input checks | 26/26 |
+| Backend tests | 50/50 |
+| Gateway, session and input checks | 28/28 |
 | Original task success | 33/40 (82.5%) |
 | Remaining requests with catalog conflicts verified separately | 7/7 |
 | Simulated checkouts after explicit changes | 7/7 |
 | Detected constraint violations | 0 |
 | Mean MCP calls per intent | 8.97 |
-| Mean latency | 1,383.40 ms |
+| Mean latency | 1,896.75 ms |
 | Local model calls | 34 |
 | External inference cost | $0 |
 
 [Per-intent results](eval-results.json) include all failures, tool names, model plans and elapsed times. Mean calls exclude the deliberate negative checkout probe and REST calls. Latency includes account setup and verification. Cost excludes hardware and electricity. Six ambiguous turns used deterministic clarification. Follow-up simulations and two additional controls are excluded from the original task score, call counts and timing.
 
-The [Linux container run](https://github.com/Jack-ksrct/twiggy-genie/actions/runs/51129452139) for `9997837` passed all 46 backend tests and 26 gateway, session and input checks. It reproduced the 33 original passes, seven verified conflicts, seven simulated follow-up checkouts and zero detected violations. With Qwen on one CPU and a 2 GiB memory limit, mean latency was 8,064.77 ms per original intent. This is a single-user test.
+The [Linux container run](https://github.com/Jack-ksrct/twiggy-genie/actions/runs/51241539457) for `90e3a46` passed all 50 backend tests and 28 gateway, session and input checks. It reproduced the 33 original passes, seven verified conflicts, seven simulated follow-up checkouts and zero detected violations. With Qwen on one CPU and a 2 GiB memory limit, mean latency was 4,097.13 ms per original intent. This is a single-user test.
 
-The [multi-turn check](frontend/flow-check.mjs) runs separately before the original 40 cases. It uses the isolated evaluation database to check two budgets in one message, changes to spice preferences, stale edits, clearing search filters, invalidating old bills, a named restaurant and conflicting diets. These checks do not contribute to the original score.
+The [multi-turn check](frontend/flow-check.mjs) runs separately before the original 40 cases. It uses the isolated evaluation database to check two-dish quantity changes, repeated additions, removals, bill review, two budgets in one message, spice preferences, stale edits, clearing search filters, a named restaurant and conflicting diets. These checks do not contribute to the original score.
 
 ### What happened in the other seven cases
 

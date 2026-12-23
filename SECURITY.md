@@ -2,7 +2,7 @@
 
 **22–23 December 2026 · Local production build and Linux container · Simulated orders only**
 
-**Ready for a controlled demo deployment.** The [verified revision](https://github.com/Jack-ksrct/twiggy-genie/commit/99978379f2a4acf9b16299b1c16323b93287e8a1) passed the Linux checks. No unauthorized checkout or cross-account order access occurred in the tested paths. Public release still needs the host checks below, including the public URL and traffic controls. Use synthetic data for demonstrations. No public service was deployed.
+**Ready for a controlled demo deployment.** The [verified revision](https://github.com/Jack-ksrct/twiggy-genie/commit/90e3a4678df76222a7eb8d472885933281d4c8ca) passed the Linux checks. No unauthorized checkout or cross-account order access occurred in the tested paths. Public release still needs the host checks below, including the public URL and traffic controls. Use synthetic data for demonstrations. No public service was deployed.
 
 ## Findings and changes
 
@@ -29,8 +29,8 @@ Reload open tabs after upgrading. Sessions that predate the separation of web an
 
 | Check | Evidence | Result |
 |---|---|---|
-| Python unit and PostgreSQL integration | test_api.py, test_commerce.py, test_security.py | 46 passed |
-| Gateway, browser policy and input handling | frontend/security.test.mjs | 26 passed |
+| Python unit and PostgreSQL integration | test_api.py, test_commerce.py, test_security.py | 50 passed |
+| Gateway, browser policy and input handling | frontend/security.test.mjs | 28 passed |
 | Multi-turn ordering | frontend/flow-check.mjs | Passed with Qwen and real MCP calls locally and on Linux. Replayed cart changes, stale previews and a superseded quote were rejected. |
 | Web session and chat | frontend/web-smoke.mjs | Signup, logout, login, Qwen, Hinglish, streaming, profile changes, restaurant search, saved selections, Non-veg filtering, restaurant-specific budget approval and reset passed locally |
 | MCP client | frontend/smoke.mjs | Eight tools discovered, cross-account checkout denied, duplicate retry returned the same receipt, cancellation passed |
@@ -39,12 +39,14 @@ Reload open tabs after upgrading. Sessions that predate the separation of web an
 | Functional evaluation | [Structured report](eval-results.json) | 33 of 40 original tasks passed, 7 catalog conflicts verified, 0 detected constraint violations |
 | Alternative checkout | frontend/eval-controls.mjs | 7 of 7 follow-ups blocked before consent and completed after simulated approval |
 | Additional controls | frontend/eval-controls.mjs | R007 injection ignored and ₹2,180.90 bill required two approvals |
-| Linux amd64 | [GitHub Actions run](https://github.com/Jack-ksrct/twiggy-genie/actions/runs/51129452139) | Passed non-root startup, pip 26.3.1, PostgreSQL 17, Qwen, all 72 tests, Non-veg and budget approval, MCP and the evaluation suite on one CPU under a 2 GiB memory limit. Memory at the final sample was 1.076 GiB. |
+| Linux amd64 | [GitHub Actions run](https://github.com/Jack-ksrct/twiggy-genie/actions/runs/51241539457) | Passed non-root startup, PostgreSQL 17, Qwen, all 78 tests, MCP and the evaluation suite on one CPU under a 2 GiB memory limit. The live-clock web check ran during closed hours. The 19:00 IST check verified two-item cart edits, repeat additions, review and removal. Memory at the final sample was 1.077 GiB. |
 
 ## Ordering regression checks
 
 | Scenario | Verified outcome |
 |---|---|
+| Two dishes in the browser at a simulated 19:00 IST | Increasing Medu Vada from one to two kept the idli combo at one. The total went from ₹680.45 to ₹980.75 and survived reload and review. Cancelling the budget prompt left both quantities unchanged. A later edit cleared the previous review. |
+| Removing dishes at 375 × 740 | Removing the idli combo left three vadas and a ₹920.90 total. Removing the final serving cleared the delivery fee and disabled review at ₹0. |
 | One message contains a ₹5,000 budget and an “under ₹300” search | The lower suggestion ceiling applies. The profile maximum stays ₹5,000. Delivery time is parsed separately. |
 | A shopper searches for mild meals after adding spicy chicken | The earlier chicken still reaches bill review. Clearing search filters keeps both restaurant selections and retains dietary exclusions. |
 | An egg fried rice search is followed by a search under ₹10 | The UI withdraws the old suggestions. “Add the first one” asks for clarification and leaves the cart empty. |
