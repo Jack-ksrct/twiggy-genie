@@ -91,6 +91,10 @@ jobs:
           docker exec -e TWIGGY_API -e EVAL_REPORT=/tmp/eval.json twiggy node frontend/eval.mjs
           docker exec twiggy node -e "const {summary:s}=require('/tmp/eval.json'); if (s.total!==40 || s.passed<33 || s.violations) process.exit(1)"
           docker stats --no-stream twiggy
+      - name: Verify graceful shutdown on host scale-down
+        run: |
+          docker stop --time 25 twiggy
+          test "$(docker inspect --format='{{.State.ExitCode}}' twiggy)" = 0
       - name: Diagnostics
         if: failure()
         run: docker logs --tail 60 twiggy || true

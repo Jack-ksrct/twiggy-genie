@@ -25,7 +25,9 @@ if not os.getenv("DATABASE_URL"):
         raise RuntimeError("Configure DATABASE_URL for a dedicated PostgreSQL database")
     subprocess.run([sys.executable, "runtime/database.py"], check=True)
 
-signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
+# Scaling down an idle container is a normal stop. A child dying on its own
+# still takes the nonzero exit path below.
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 try:
     run(
         sys.executable,
@@ -56,3 +58,10 @@ finally:
     for proc in reversed(processes):
         if proc.poll() is None:
             proc.terminate()
+    deadline = time.monotonic() + 20
+    for proc in processes:
+        try:
+            proc.wait(timeout=max(0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()

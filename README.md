@@ -67,6 +67,8 @@ Earlier recommendations and bills are text snapshots. Opening a chat keeps the c
 
 ## External MCP client
 
+Use Streamable HTTP with the authenticated endpoint at `https://twiggy-genie-steel.vercel.app/mcp`. All eight tools use POST requests. This stateless server does not send unsolicited notifications. As allowed by the [MCP transport specification](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports#listening-for-messages-from-the-server), an authenticated GET for an optional event stream returns 405 immediately. Opening the endpoint in an ordinary browser without credentials returns 401.
+
 Create a fresh simulation-only identity. The four-field example works without coordinates. Add lat and lng together to override the city centre.
 
 ```powershell
@@ -101,7 +103,7 @@ node frontend/web-smoke.mjs
 
 The evaluation starts its own server on port 8011 with a fixed restaurant clock at 19:00 IST, a separate twiggy_eval database, real quote expiry and the original 40 requests. It uses the same planner and MCP transport as the web app. The test harness simulates consent for qualifying previews. It checks the stored cart, requested dish and quantity where applicable, profile and request constraints, and premature checkout. This is an application-level run. Browser rendering and the UI-only follow-up handlers are outside the intent suite. The web smoke test creates a synthetic account in the running app.
 
-| Local run | Result |
+| Local baseline before the Tanglish release | Result |
 |---|---:|
 | Backend tests | 59/59 |
 | Gateway, session and input checks | 33/33 |
@@ -116,7 +118,11 @@ The evaluation starts its own server on port 8011 with a fixed restaurant clock 
 
 [Per-intent results](eval-results.json) include all failures, tool names, model plans and elapsed times. Mean calls exclude the deliberate negative checkout probe and REST calls. Latency includes account setup and verification. Cost excludes hardware and electricity. Six ambiguous turns used deterministic clarification. Follow-up simulations and two additional controls are excluded from the original task score, call counts and timing.
 
-The [Linux container run](https://github.com/Jack-ksrct/twiggy-genie/actions/runs/51331307068) for `bfb6823` passed all 59 backend tests and 33 gateway, session and input checks. It reproduced the 33 original passes, seven verified conflicts, seven simulated follow-up checkouts and zero detected violations. With Qwen on one CPU and a 2 GiB memory limit, mean latency was 1,949.40 ms per original intent. This is a single-user test.
+The [Linux release run](https://github.com/Jack-ksrct/twiggy-genie/actions/runs/51395921012) for [be273af](https://github.com/Jack-ksrct/twiggy-genie/commit/be273affab8c33eda46ca8017c1d308acea654f9) passed 59 backend tests, 36 JavaScript checks and a delayed-start test. It reproduced 33 original passes, seven verified conflicts, seven successful follow-up simulations and zero detected violations. The run averaged 8.97 MCP calls and 2,719.13 ms per original intent. It used 34 local model calls and $0 in external inference charges. These are single-user measurements with one CPU and a 2 GiB container limit. The linked per-intent JSON above is the local baseline.
+
+The [main branch rerun](https://github.com/Jack-ksrct/twiggy-genie/actions/runs/51396872494) on the same code reproduced the test counts and scores. Its mean latency was 5,258.38 ms per intent. Host performance varies. Neither timing measures the public website under load.
+
+The web and multi-turn tests also cover Tanglish, ranking by order history, current allergen checks, explicit repeat requests, cancelled orders and user isolation. They run separately from the original 40 intents.
 
 The [multi-turn check](frontend/flow-check.mjs) runs separately before the original 40 cases. It uses the isolated evaluation database to check two-dish quantity changes, repeated additions, removals, bill review, two budgets in one message, spice preferences, stale edits, clearing search filters, a named restaurant and conflicting diets. These checks do not contribute to the original score.
 

@@ -10,7 +10,21 @@ const login = async () =>
       '',
     )
   ).token
-const c = await connect(await login())
+const authorization = await login()
+const endpoint = new URL(
+  '/mcp',
+  process.env.TWIGGY_API || 'http://127.0.0.1:8000',
+)
+const stream = await fetch(endpoint, {
+  headers: { authorization, accept: 'text/event-stream' },
+  redirect: 'error',
+  signal: AbortSignal.timeout(15000),
+})
+assert.equal(stream.status, 405)
+assert.equal(stream.headers.get('allow'), 'POST')
+await stream.body?.cancel()
+console.log('Optional MCP notification stream closed immediately')
+const c = await connect(authorization)
 const tools = (await c.listTools()).tools
 console.log(tools.map((t) => t.name))
 assert.equal(tools.length, 8)

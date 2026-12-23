@@ -630,6 +630,15 @@ async def protect_mcp(request, call_next):
                 status_code=503,
                 headers={"Cache-Control": "no-store", "Retry-After": "5"},
             )
+        # Stateless JSON tools have no unsolicited server notifications.
+        # Decline the optional SSE subscription after authentication instead of
+        # holding an idle connection open until the host terminates it.
+        if request.method in {"GET", "HEAD"}:
+            return JSONResponse(
+                {"detail": "Use POST for MCP requests"},
+                status_code=405,
+                headers={"Allow": "POST", "Cache-Control": "private, no-store"},
+            )
     response = await call_next(request)
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"

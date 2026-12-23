@@ -2,7 +2,7 @@
 
 **22–23 December 2026 · Local build, Linux container and hosted demo · Simulated orders only**
 
-The [deployed revision](https://github.com/Jack-ksrct/twiggy-genie/commit/bfb6823ba0fb50f5a73b0b1f9577f6158a49a3cd) passed the Linux checks and the [live demo](https://twiggy-genie-steel.vercel.app/) passed the hosted checks below. Use synthetic data for demonstrations.
+The [Tanglish and personalization release](https://github.com/Jack-ksrct/twiggy-genie/commit/be273affab8c33eda46ca8017c1d308acea654f9) passed the [Linux checks](https://github.com/Jack-ksrct/twiggy-genie/actions/runs/51395921012) and the [live demo](https://twiggy-genie-steel.vercel.app/) passed the hosted checks below. Use synthetic data for demonstrations.
 
 ## Findings and changes
 
@@ -32,7 +32,8 @@ Reload open tabs after upgrading. Sessions that predate the separation of web an
 | Check | Evidence | Result |
 |---|---|---|
 | Python unit and PostgreSQL integration | test_api.py, test_commerce.py, test_security.py, test_chats.py | 59 passed |
-| Gateway, browser policy and input handling | frontend/security.test.mjs | 33 passed |
+| Gateway, browser policy, language and account-specific ranking | frontend/security.test.mjs | 36 passed on Linux |
+| Delayed startup | runtime/startup.test.mjs | The old gateway returned 502. The updated gateway returned 200 for the home page and forwarded the concurrent POST exactly once. |
 | Saved conversations | Browser and frontend/web-smoke.mjs | Two guest conversations survived refresh, New chat and an app restart. Search found an older message. Opt-in at signup retained both. Logout hid them and signing back in restored the most recent conversation. The gateway check covered retry, opt-out and deletion. |
 | Multi-turn ordering | frontend/flow-check.mjs | Passed with Qwen and real MCP calls locally and on Linux. Replayed cart changes, stale previews and a superseded quote were rejected. |
 | Web session and chat | frontend/web-smoke.mjs | Signup, logout, login, Qwen, Hinglish, streaming, profile changes, restaurant search, saved selections, Non-veg filtering, restaurant-specific budget approval and reset passed locally |
@@ -108,6 +109,16 @@ For each release, review advisories and update the image digests, checkout commi
 - The seven requests that need changes are detailed in the README. The allergy checks only cover available labels and known ingredient clues. They cannot establish that a meal is safe for a real allergy.
 
 ## Hosted verification
+
+### Release be273af
+
+After over five idle minutes, a simultaneous page load and MCP test session both succeeded. The page took 8.8 seconds and the readiness logs showed the database-backed API taking over six seconds to start. The test also revealed that idle optional GET streams reached the host's 300-second deadline and the process reported an error exit during normal shutdown. The follow-up revision declines optional MCP notifications after authentication and treats a normal SIGTERM as a graceful stop. Unexpected service exits still fail the container.
+
+The earlier 502 could be reproduced by delaying the two internal HTTP servers. The original production logs had expired, so the reproduction establishes a specific failure mode without identifying every possible cause. The updated gateway waits for internal readiness. The first public page request after this release returned 200, and both readiness events appeared in Vercel logs.
+
+The public web test used synthetic credentials, submitted a Tanglish request in Chennai, reviewed and confirmed a simulated two-serving order, signed back in and asked for the usual dish. Genie offered a fresh one-serving price of ₹213.20 with an empty cart. Adding a peanut exclusion removed that match. The test cancelled the simulated order. The public MCP run verified eight typed tools, rejected cross-account checkout, recovered the same order after a retry, tracked and cancelled it. The browser also showed three browse-only suggestions during a Bengaluru closure. The active price filter was cleared afterward.
+
+### Earlier checks
 
 The production deployment uses Vercel Container Runtime and a dedicated Neon PostgreSQL 17 database. The homepage responded over HTTPS with a content security policy, HSTS and private, no-store caching. A temporary session retained its conversation across the deployment. The browser displayed four recommendations below ₹300 and restored the conversation and prices on refresh.
 
