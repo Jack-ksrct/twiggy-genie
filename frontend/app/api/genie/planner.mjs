@@ -1,4 +1,6 @@
 import { connect, rest } from './client.mjs'
+import { normalizeRequest } from '../../language.mjs'
+import { preferences } from './preferences.mjs'
 import {
   exclusionClarification,
   foodQuery,
@@ -37,17 +39,18 @@ async function interpret(text) {
 export async function runTurn(auth, text, emit = () => {}, version) {
   if (typeof text !== 'string' || !text.trim() || text.length > 500)
     throw Error('Invalid request')
-  const clarification = exclusionClarification(text)
+  const normalized = normalizeRequest(text)
+  const clarification = exclusionClarification(normalized)
   if (clarification)
     return { kind: 'refuse', message: clarification, trace: [] }
   const trace = []
-  const t = text
-    .toLowerCase()
-    .replace(/\b(teekha|teekhi|tikha|masaledar)\b/g, 'spicy')
-    .replace(/(\d+)\s*(?:rupaye|rupees|rs)?\s*ke (?:andar|neeche)/g, 'under $1')
-    .replace(/\b(mujhe|kuch|dikhao|chahiye|khana|batao)\b/g, ' ')
-    .trim()
-    .replace(/[.!?]+$/, '')
+  if (!normalized)
+    return {
+      kind: 'clarify',
+      message: 'Which dish or cuisine would you like?',
+      trace,
+    }
+  const t = normalized
   if (/\bvegan\b/.test(t))
     return {
       kind: 'clarify',
@@ -76,6 +79,14 @@ export async function runTurn(auth, text, emit = () => {}, version) {
     }
   const me = await rest('/api/me', 'GET', undefined, auth)
   if (version != null && version !== me.cart.version) throw Error('STALE_CART')
+  const memory = preferences(me.orders, t)
+  if (memory.requested && memory.empty)
+    return {
+      kind: 'clarify',
+      message:
+        'I don’t have any recent, uncancelled orders to suggest. What would you like to try?',
+      trace,
+    }
   const client = await connect(auth, true)
   const call = async (name, args) => {
     trace.push(name)
@@ -116,30 +127,32 @@ export async function runTurn(auth, text, emit = () => {}, version) {
         'clarify',
         'What dish, cuisine or spice level would you like?',
       )
-    emit({ progress: 'Qwen · understanding your request' })
-    try {
-      plan = await interpret(text)
-    } catch {
-      if (
-        ![
-          'spicy food under ₹300',
-          'food within 30 minutes',
-          'meals under ₹200',
-          'show me top rated dishes',
-        ].includes(t)
-      )
-        return done(
-          'retry',
-          'The local model is unavailable. Your cart is unchanged. Try again or use a quick suggestion.',
+    if (!memory.requested) {
+      emit({ progress: 'Qwen · understanding your request' })
+      try {
+        plan = await interpret(t)
+      } catch {
+        if (
+          ![
+            'spicy food under ₹300',
+            'food within 30 minutes',
+            'meals under ₹200',
+            'show me top rated dishes',
+          ].includes(t)
         )
-      plan = { tool: 'search_restaurants', query: '', fallback: true }
+          return done(
+            'retry',
+            'The local model is unavailable. Your cart is unchanged. Try again or use a quick suggestion.',
+          )
+        plan = { tool: 'search_restaurants', query: '', fallback: true }
+      }
     }
-    if (plan.tool === 'view_cart' && /cart|bill/.test(t))
+    if (plan?.tool === 'view_cart' && /cart|bill/.test(t))
       return done('view', 'Here is your cart.', {
         cart: await call('view_cart'),
       })
     if (
-      plan.tool === 'track_order' &&
+      plan?.tool === 'track_order' &&
       /track|where|status/.test(t) &&
       me.orders.length
     ) {
@@ -175,7 +188,7 @@ export async function runTurn(auth, text, emit = () => {}, version) {
     )
     const searchVersion = me.cart.version + 1
     const allergies = new Set([...me.profile.allergens, ...limits.avoid])
-    const wanted = foodQuery(t)
+    const wanted = foodQuery(memory.query)
     const effective = mealPreferences(me.profile, limits).diet
     const blocked =
       ((allergies.has('egg') || !['all', 'eggetarian'].includes(effective)) &&
@@ -201,7 +214,7 @@ export async function runTurn(auth, text, emit = () => {}, version) {
         'How many servings between 1 and 99 would you like?',
         { limits },
       )
-    const request = t
+    const request = memory.query
       .replace(
         /\b(?:from (?:an? )?|at (?:an? )?)?(?:another|different|other) restaurants?\b/g,
         '',
@@ -337,7 +350,7 @@ export async function runTurn(auth, text, emit = () => {}, version) {
     if (
       !ranked.length &&
       required.length &&
-      plan.tool === 'search_restaurants' &&
+      plan?.tool === 'search_restaurants' &&
       !/allerg|without|free|avoid|exclude|no |instead|except|not |\bor\b/.test(
         t,
       )
@@ -350,7 +363,7 @@ export async function runTurn(auth, text, emit = () => {}, version) {
         ranked = rank(rows, plan.query, limits).filter(exact)
       }
     }
-    const keywords = plan.query
+    const keywords = (plan?.query ?? '')
       .toLowerCase()
       .split(/[^a-z]+/)
       .filter((w) => w.length > 2 && t.includes(w))
@@ -358,7 +371,7 @@ export async function runTurn(auth, text, emit = () => {}, version) {
       keywords.filter((w) => d.name.toLowerCase().includes(w)).length
     if (
       !upcoming &&
-      plan.tool === 'clarify' &&
+      plan?.tool === 'clarify' &&
       !ranked.length &&
       !required.length &&
       !limits.avoid.length &&
@@ -374,7 +387,15 @@ export async function runTurn(auth, text, emit = () => {}, version) {
     )
     const separate = (d) =>
       (current && d.restaurant_id !== current) || saved.has(d.restaurant_id)
-    const picks = ranked
+    const draft =
+      /^(order|get me|add)\b/.test(t) || /\bfor (two|three|\d+)\b/.test(wanted)
+    // Only promote familiar meals while browsing. Never let history choose
+    // what an explicit add command puts in a cart or change a requested sort.
+    const promote =
+      (!draft || memory.requested) &&
+      !/\b(?:cheap(?:est)?|fast(?:est)?|quick|top|rated|budget|best)\b/.test(t)
+    const picks = memory
+      .rank(ranked, promote)
       .filter((d) => {
         const subtotal =
           (d.restaurant_id === current ? me.cart : saved.get(d.restaurant_id))
@@ -399,6 +420,13 @@ export async function runTurn(auth, text, emit = () => {}, version) {
         servings: q,
         total_paise: d.price * q * 105 + 2000,
       }))
+    if (memory.requested && !picks.length)
+      return done(
+        'clarify',
+        (upcoming ? closed + ' ' : '') +
+          'Your recent dishes aren’t available with these filters. Would you like to browse other meals?',
+        { limits, followUp: 'Show me top rated dishes' },
+      )
     // Keep browsing separate from all cart actions, even for "order" requests.
     if (upcoming) {
       if (!picks.length)
@@ -460,8 +488,20 @@ export async function runTurn(auth, text, emit = () => {}, version) {
         { limits },
       )
     }
-    const draft =
-      /^(order|get me|add)\b/.test(t) || /\bfor (two|three|\d+)\b/.test(wanted)
+    if (memory.requested || (!draft && picks.some((d) => d.recentOrders)))
+      return done(
+        'suggest',
+        (memory.requested
+          ? 'Here’s what you can order again. Pick a dish to add it.'
+          : 'I’ve marked dishes you ordered before that fit this search.') +
+          ' Prices include tax and delivery for ' +
+          (q === 1 ? 'one serving.' : q + ' servings.') +
+          (allergies.size ? ' Check ingredients with the restaurant.' : '') +
+          (picks.some(separate)
+            ? ' Each restaurant checks out separately.'
+            : ''),
+        { picks, limits },
+      )
     if (
       draft &&
       !/\b(show|suggest|recommend|list|find|browse|options|menu|don.t|do not|never|without confirmation)\b/.test(

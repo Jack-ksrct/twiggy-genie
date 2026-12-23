@@ -31,7 +31,8 @@ try {
     )
     assert.equal(turn.kind, 'suggest')
     assert.ok(
-      turn.picks.length && turn.picks.every((d) => d.total_paise < amount * 100),
+      turn.picks.length &&
+        turn.picks.every((d) => d.total_paise < amount * 100),
     )
     assert.equal(turn.previews, undefined)
     assert.deepEqual((await state()).cart.items, [])
@@ -181,6 +182,63 @@ try {
   assert.deepEqual((await state()).orders, [])
   console.log(
     'Two-item cart, repeat add, quantity, review and removal checks passed',
+  )
+  const finish = async () => {
+    const q = await invoke(client, 'preview_order', {})
+    const body = { confirmation_id: q.confirmation_id }
+    await rest('/api/approve', 'POST', body, auth)
+    return invoke(client, 'place_order', body)
+  }
+  const placed = await finish()
+  const repeat = await runTurn(auth, 'En usual order kaatu')
+  assert.equal(repeat.kind, 'suggest')
+  assert.deepEqual(
+    repeat.picks.map((d) => [d.id, d.recentOrders, d.total_paise]),
+    [['D2990', 1, 21320]],
+  )
+  assert.deepEqual((await state()).cart.items, [])
+  await invoke(client, 'cancel_order', { order_id: placed.order_id })
+  assert.equal((await runTurn(auth, 'my usual')).kind, 'clarify')
+  await invoke(client, 'add_to_cart', {
+    restaurant_id: 'R120',
+    dish_id: 'D2991',
+    quantity: 2,
+  })
+  await finish()
+  const familiar = await runTurn(
+    auth,
+    'Enakku 300 rs kulla kaarama edhavadhu sollu',
+  )
+  assert.equal(familiar.kind, 'suggest')
+  assert.equal(familiar.limits.cap, 30000)
+  assert.equal(familiar.picks[0].id, 'D2991')
+  assert.equal(familiar.picks[0].total_paise, 21320)
+  assert.equal(familiar.picks[0].servings, 1)
+  assert.ok(
+    familiar.picks.every((d) => d.spice_level >= 4 && d.total_paise <= 30000),
+  )
+  const guarded = await runTurn(auth, 'En usual kaatu, verkadalai vendam')
+  assert.ok(!guarded.picks?.length)
+  assert.ok(guarded.limits.avoid.includes('peanut'))
+  const fresh = await state()
+  assert.deepEqual(fresh.cart.items, [])
+  assert.equal(fresh.orders.length, 2)
+  const other = await rest(
+    '/api/guest',
+    'POST',
+    {
+      city: 'Chennai',
+      budget: 5000,
+      diet: 'all',
+      allergens: [],
+    },
+    '',
+  )
+  const isolated = await runTurn('Bearer ' + other.token, 'order my usual')
+  assert.equal(isolated.kind, 'clarify')
+  assert.equal(isolated.picks, undefined)
+  console.log(
+    'Tanglish, personalization, cancellation, new exclusions and account isolation passed',
   )
 } finally {
   await client.close()

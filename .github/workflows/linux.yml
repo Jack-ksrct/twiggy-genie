@@ -25,6 +25,8 @@ jobs:
           persist-credentials: false
       - name: Build the production image
         run: docker build --platform linux/amd64 --tag twiggy:ci .
+      - name: Test first requests with delayed web and API startup
+        run: docker run --rm -v "$PWD/runtime/startup.test.mjs:/srv/twiggy/runtime/startup.test.mjs:ro" twiggy:ci node --test runtime/startup.test.mjs
       - name: Start private ephemeral Postgres
         run: |
           docker network create twiggy-ci

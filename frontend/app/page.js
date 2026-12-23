@@ -24,6 +24,7 @@ import {
 } from 'lucide-react'
 import Genie, { Tiffin } from './Genie'
 import ChatSidebar from './ChatSidebar'
+import { normalizeRequest } from './language.mjs'
 import {
   historicalMessages,
   rememberThread,
@@ -697,6 +698,11 @@ export default function Page() {
     setMessages((list) => list.map(retireMenu))
   }
   function updateOrder(next) {
+    setHistory((list) =>
+      list.some((o) => o.order_id === next.order_id)
+        ? list.map((o) => orderStatus(o, next))
+        : [next, ...list],
+    )
     setOrders((list) =>
       list.some((o) => o.order_id === next.order_id)
         ? list.map((o) => orderStatus(o, next))
@@ -711,6 +717,7 @@ export default function Page() {
     )
   }
   function sync(me) {
+    if (me.orders) setHistory(me.orders)
     setProfile(me.profile)
     setCart(me.cart)
     setDrafts(me.drafts)
@@ -721,7 +728,6 @@ export default function Page() {
     sync(me)
     setEmail(me.email)
     setSessionTag(me.sessionTag)
-    setHistory(me.orders)
     setOrders(
       me.orders.filter((o) => !['CANCELLED', 'DELIVERED'].includes(o.status)),
     )
@@ -1110,8 +1116,10 @@ export default function Page() {
     run(async () => {
       say(text, { user: true })
       await saveChat()
-      const t = text.toLowerCase().replace(/[.!?]+$/, '')
-      if (/^(yes|confirm|yes please|place order)$/.test(t)) return confirm()
+      const rawReply = text.toLowerCase().replace(/[.!?]+$/, '')
+      if (/^(yes|confirm|yes please|place order)$/.test(rawReply))
+        return confirm()
+      const t = normalizeRequest(text)
       if (
         /^(?:(?:change|edit|update|set) (?:my )?)?(?:meal preferences?|food preferences?|preferences?|diet|allergens?|budget)(?: to .+)?$/.test(
           t,
@@ -1121,14 +1129,14 @@ export default function Page() {
       if (quote)
         await call('decline', { confirmation_id: quote.confirmation_id })
       setQuote(null)
-      const clarification = exclusionClarification(text)
+      const clarification = exclusionClarification(t)
       if (clarification) {
         retirePicks()
         return say(clarification, { search: true })
       }
       if (/^(?:clear|reset|remove) (?:my |the )?(?:search )?filters?$/.test(t))
         return clearSearch()
-      if (/^(no|stop|cancel)$/.test(t))
+      if (/^(no|stop|cancel|do not order)$/.test(t))
         return say('Okay, I won’t place an order.')
       if (/^cancel (?:my |the )?order$/.test(t)) {
         return say(
@@ -1278,6 +1286,12 @@ export default function Page() {
     count,
   )
   const currentProfile = mealPreferences(profile, filters)
+  const hasRecentMeals = history
+    .slice(0, 10)
+    .some((o) => o.status !== 'CANCELLED')
+  const shortcuts = hasRecentMeals
+    ? [[Clock3, 'Order again', 'Show my usual', 'gold'], ...prompts.slice(0, 3)]
+    : prompts
   const cityButton = (
     <button
       className="city"
@@ -1413,10 +1427,10 @@ export default function Page() {
                 </h1>
                 <p>
                   Tell me what you’re craving. I’ll check menus in{' '}
-                  {profile.city}.
+                  {profile.city}. Try English, Hinglish or Tanglish.
                 </p>
                 <div className="prompts">
-                  {prompts.map(([Icon, title, query, color]) => (
+                  {shortcuts.map(([Icon, title, query, color]) => (
                     <button
                       disabled={!sessionTag || busy}
                       key={title}
@@ -1505,6 +1519,13 @@ export default function Page() {
                           <div className="dish" key={d.id}>
                             <div>
                               <strong>{d.name}</strong>
+                              {d.recentOrders && (
+                                <small className="orderedBefore">
+                                  {d.recentOrders === 1
+                                    ? 'Ordered before'
+                                    : 'In ' + d.recentOrders + ' recent orders'}
+                                </small>
+                              )}
                               <small>
                                 {d.r.name} · ★ {d.rating} · ~
                                 {d.estimated_minutes} min
@@ -1625,7 +1646,11 @@ export default function Page() {
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 maxLength={500}
-                placeholder="Try “masala dosa under ₹250”"
+                placeholder={
+                  hasRecentMeals
+                    ? 'Try “show my usual”'
+                    : 'Try “₹300 kulla kaarama venum”'
+                }
               />
               <button
                 aria-label="Send"

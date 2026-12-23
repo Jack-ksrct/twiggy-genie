@@ -222,6 +222,10 @@ aside {
   margin-top: 8px;
   padding: 10px;
 }
+.dish .orderedBefore {
+  color: var(--leaf);
+  font-weight: 600;
+}
 .dish .dishPrice {
   font-variant-numeric: tabular-nums;
   color: var(--leaf);

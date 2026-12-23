@@ -16,6 +16,8 @@ import {
   rank,
 } from './app/agent.mjs'
 import { runTurn } from './app/api/genie/planner.mjs'
+import { normalizeRequest } from './app/language.mjs'
+import { preferences } from './app/api/genie/preferences.mjs'
 import {
   historicalMessages,
   transcriptEntry,
@@ -23,6 +25,109 @@ import {
   retireMenu,
   rememberThread,
 } from './app/chat-history.mjs'
+
+test('Tanglish and Hinglish share the food, price, spice and ETA rules', () => {
+  const meal = normalizeRequest('Enakku ₹300 kulla kaarama saapadu venum')
+  assert.equal(parse(meal).cap, 30000)
+  assert.equal(parse(meal).spice, 1)
+  const mild = normalizeRequest(
+    '30 nimishathula kaaram kammiya saivam dosai 250 ku keela',
+  )
+  assert.equal(parse(mild).eta, 30)
+  assert.equal(parse(mild).spice, -1)
+  assert.equal(parse(mild).diet, 'veg')
+  assert.equal(parse(mild).cap, 24999)
+  assert.match(mild, /\bdosa\b/)
+  assert.equal(parse(normalizeRequest('30 mins kulla')).cap, undefined)
+  assert.equal(
+    parse(normalizeRequest('Mujhe kuch teekha 300 ke andar dikhao')).cap,
+    29999,
+  )
+  assert.equal(normalizeRequest('First one add pannu'), 'add first')
+  assert.equal(normalizeRequest('Rendu aaku'), 'make it two')
+  assert.equal(normalizeRequest('En order enga irukku?'), 'track my order')
+  assert.equal(normalizeRequest('Enaku saapda ethachum sollu'), 'suggest food')
+  assert.equal(parse(normalizeRequest('₹1,000 kulla')).cap, 100000)
+  assert.equal(parse(normalizeRequest('30 nimishathukkulla')).eta, 30)
+  assert.equal(parse(normalizeRequest('30 nimishathukkulla')).cap, undefined)
+})
+
+test('Tanglish exclusions remain enforceable and unsupported ones ask first', async () => {
+  const meal = normalizeRequest('Verkadalai illama saapadu, muttai vendam')
+  assert.deepEqual(parse(meal).avoid.sort(), ['egg', 'peanut'])
+  assert.equal(exclusionClarification(meal), null)
+  for (const text of [
+    'order pannadha',
+    'add panna vendam',
+    'order panna koodathu',
+  ]) {
+    const r = await runTurn('', text)
+    assert.ok(['refuse', 'clarify'].includes(r.kind))
+    assert.deepEqual(r.trace, [])
+  }
+  assert.equal((await runTurn('', 'Dosa sesame illama venum')).kind, 'refuse')
+  assert.equal(
+    (await runTurn('', 'Verkadalaiyum muttaiyum vendam')).kind,
+    'refuse',
+  )
+  assert.deepEqual(parse(normalizeRequest('muttai illaama')).avoid, ['egg'])
+  assert.ok(
+    parse(normalizeRequest('peanut butter vendam')).avoid.includes('peanut'),
+  )
+})
+
+test('order memory ranks by repeat purchases, then recency, and uses fresh dishes', () => {
+  const dish = (id, restaurant_id = 'R1') => ({ id, restaurant_id, price: 199 })
+  const order = (...ids) => ({
+    status: 'DELIVERED',
+    receipt: {
+      items: ids.map((id) => ({ ...dish(id), price: 10, quantity: 6 })),
+    },
+  })
+  const past = [
+    { ...order('Z'), status: 'CANCELLED' },
+    order('C', 'C'),
+    order('B'),
+    order('A'),
+    order('A'),
+  ]
+  const live = [dish('Z'), dish('A', 'R2'), dish('B'), dish('C'), dish('A')]
+  const memory = preferences(past, 'suggest food')
+  assert.deepEqual(
+    memory.rank(live, true).map((d) => d.id),
+    ['A', 'C', 'B', 'Z', 'A'],
+  )
+  assert.deepEqual(
+    memory.rank(live, false).map((d) => d.id),
+    ['Z', 'A', 'B', 'C', 'A'],
+  )
+  const usual = preferences(past, 'show my usual')
+  assert.equal(usual.query, '')
+  assert.deepEqual(usual.rank(live, true), [
+    { ...dish('A'), recentOrders: 2 },
+    { ...dish('C'), recentOrders: 1 },
+    { ...dish('B'), recentOrders: 1 },
+  ])
+  assert.deepEqual(preferences(past, 'order again').rank(live, true), [
+    { ...dish('C'), recentOrders: 1 },
+  ])
+  assert.deepEqual(usual.rank([], true), [])
+  assert.equal(preferences([], 'my usual').empty, true)
+  assert.equal(
+    preferences([...Array(10).fill(past[0]), order('A')], 'my usual').empty,
+    true,
+  )
+  assert.equal(
+    preferences(past, 'my usual from Spice House').query,
+    'from Spice House',
+  )
+  assert.equal(preferences(past, 'reorder my last order').query, '')
+  assert.equal(preferences(past, 'track my last order').requested, false)
+  assert.equal(
+    preferences(past, normalizeRequest('Ennoda previous order kaatu')).query,
+    '',
+  )
+})
 
 test('new searches leave earlier suggestions readable and inert', () => {
   const dish = { name: 'Dosa', r: { name: 'Demo House' }, total_paise: 22500 }

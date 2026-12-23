@@ -36,6 +36,10 @@ The evaluator initially caught a chicken roll ranked as chicken biryani because 
 
 The planner strips conversational greetings such as “bro” and “hey Genie” from dish matching. During a citywide closure, the server calculates the next opening from the catalog in IST. The optional `upcoming` result uses the same restaurant filters, eligibility checks and prices as live menus. The planner returns a separate `previews` list before any cart action. Only live `picks` support add buttons and references such as “add the first one”. A search that finds no matches while kitchens are open keeps the normal budget and filter explanations.
 
+The browser and planner share `frontend/app/language.mjs` for Hinglish and Tanglish phrases. The planner checks the normalized request for exclusions before making any cart decision. The browser checks the original reply for explicit checkout consent. Unknown or ambiguous ingredient lists require clarification.
+
+`frontend/app/api/genie/preferences.mjs` reads only the authenticated account's ten most recent orders. A restaurant and dish pair counts at most once per uncancelled order. Frequency and recency rank current matches during browsing. Requested sorting and explicit add commands keep their own ranking. An explicit repeat request restricts the candidates to familiar dishes and skips the language model. Receipt contents stay out of model prompts. The menu, quantity, price and availability come from the current request and commerce tools. Repeat requests always leave the cart unchanged.
+
 ## Storage and consent
 
 - Accounts store Argon2id password hashes, profile, active limits, versioned cart and one active quote. PostgreSQL stores token digests. The UI gets a 12-hour HTTP-only SameSite cookie. Each evaluation identity is separate.
@@ -53,6 +57,8 @@ The planner strips conversational greetings such as “bro” and “hey Genie�
 - A worker locks due rows using SKIP LOCKED and writes ordered transitions and next deadlines together. PLACED advances at 10 seconds, ACCEPTED at 30 seconds, PREPARING at 65% of estimated duration, then OUT_FOR_DELIVERY advances at ETA. Overdue events catch up on restart. Cancellation is conditional and terminal.
 
 ## Operating the deployment
+
+On first access, the gateway shares a readiness check across concurrent requests. It checks the local FastAPI listener after database initialization and renders the local Next.js home page before forwarding storefront traffic. MCP traffic only waits for the API. The probes stop after 30 seconds and return a temporary 503 with a retry delay if startup fails. Only internal read probes retry. The gateway forwards a checkout once. The Linux workflow runs `runtime/startup.test.mjs` in an isolated container with delayed upstream servers.
 
 Build the Dockerfile on Linux x86-64. Point DATABASE_URL at a dedicated PostgreSQL database with permission to create tables and indexes. Follow the provider's TLS requirements. The process starts the web app, model, FastAPI and gateway. Put HTTPS in front of the gateway and expose only PORT (default 8080). Configure secrets in the host. The image enables Secure cookies. Hosted startup requires COOKIE_SECURE=1 and PUBLIC_ORIGIN set to the exact HTTPS origin. The upstream proxy must preserve that host. Local HTTP defaults to loopback hostnames. Use a service with sufficient memory for the 1.1 GB weights, inference buffers, Node and Python processes. On Windows the local launcher uses a private cluster and creates distinct app, test and evaluation databases.
 

@@ -205,7 +205,10 @@ if (minutes >= 1080 || minutes < 118) {
     version: current.cart.version,
     profile: { city: 'Chennai', diet: 'nonveg', budget: 5000, allergens: [] },
   })
-  const search = await post('turn', { text: 'Spicy food under ₹300' })
+  const search = await post('turn', {
+    text: 'Enakku 300 ku keela kaarama saapadu venum',
+  })
+  assert.ok(search.plan?.model)
   assert.ok(search.picks?.length)
   assert.ok(
     search.picks.every(
@@ -242,5 +245,39 @@ if (minutes >= 1080 || minutes < 118) {
   assert.equal(account.profile.budget, 5000)
   assert.equal(account.orders.length, 0)
   console.log('Web Non-veg and single restaurant budget approval passed')
+  const quote = await post('preview_order', {})
+  assert.equal(quote.receipt.total_paise, 40640)
+  const placed = await post('confirm', {
+    confirmation_id: quote.confirmation_id,
+  })
+  assert.ok(placed.order_id)
+  await post('logout')
+  await post('login', credentials)
+  const familiar = await post('turn', { text: 'En usual order kaatu' })
+  assert.equal(familiar.kind, 'suggest')
+  assert.deepEqual(
+    familiar.picks.map((d) => [
+      d.id,
+      d.recentOrders,
+      d.total_paise,
+      d.servings,
+    ]),
+    [['D2991', 1, 21320, 1]],
+  )
+  const after = await post('me')
+  assert.deepEqual(after.cart.items, [])
+  assert.equal(after.orders.length, 1)
+  await post('profile', {
+    version: after.cart.version,
+    profile: { ...after.profile, allergens: ['peanut'] },
+  })
+  const blocked = await post('turn', { text: 'Reorder my last order' })
+  assert.ok(!blocked.picks?.length)
+  assert.deepEqual((await post('me')).cart.items, [])
+  const cancelled = await post('cancel_order', { order_id: placed.order_id })
+  assert.equal(cancelled.status, 'CANCELLED')
+  console.log(
+    'Web Tanglish, checkout, returning account, current exclusions and cancellation passed',
+  )
 }
 await post('logout')

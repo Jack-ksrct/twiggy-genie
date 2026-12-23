@@ -1,4 +1,5 @@
 import http from 'node:http'
+import { setTimeout as delay } from 'node:timers/promises'
 import { URL } from 'node:url'
 const port = Number(process.env.PORT || 8080)
 const secure = process.env.COOKIE_SECURE === '1'
@@ -6,7 +7,9 @@ const site = process.env.PUBLIC_ORIGIN && new URL(process.env.PUBLIC_ORIGIN)
 const bindHost = process.env.BIND_HOST || '127.0.0.1'
 const hosted = secure || !['127.0.0.1', '::1', 'localhost'].includes(bindHost)
 if (hosted && (!secure || !site || site.protocol !== 'https:'))
-  throw Error('Hosted gateway requires COOKIE_SECURE=1 and an HTTPS PUBLIC_ORIGIN')
+  throw Error(
+    'Hosted gateway requires COOKIE_SECURE=1 and an HTTPS PUBLIC_ORIGIN',
+  )
 if (
   site &&
   (site.protocol !== (secure ? 'https:' : 'http:') ||
@@ -26,6 +29,40 @@ const allowed = new Set(['/mcp', '/api/eval/token'])
 // Bound unauthenticated account creation and inference requests at the edge.
 const windows = new Map()
 setInterval(() => windows.clear(), 60_000).unref()
+
+// The public port can receive traffic before Next or the database-backed
+// FastAPI lifespan has started. Share one bounded probe per service. Only
+// the local, read-only probes retry, never a user's request.
+const readiness = new Map()
+function ready(port) {
+  if (!readiness.has(port)) readiness.set(port, waitForService(port))
+  return readiness.get(port)
+}
+async function waitForService(port) {
+  const started = Date.now()
+  const url =
+    port === 3000 ? 'http://127.0.0.1:3000/' : 'http://127.0.0.1:8000/docs'
+  const deadline = started + 30_000
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(url, {
+        redirect: 'error',
+        signal: AbortSignal.timeout(Math.min(5000, deadline - Date.now())),
+      })
+      await response.arrayBuffer()
+      if (response.ok) {
+        console.log('Upstream ready', port, Date.now() - started, 'ms')
+        return true
+      }
+    } catch {
+      // Connections can be refused while the service is still binding.
+    }
+    await delay(125)
+  }
+  readiness.delete(port)
+  console.warn('Upstream startup timed out', port)
+  return false
+}
 
 // Expose only the challenge contract, storefront and Next server actions.
 // Keep commerce admin, database and model ports private.
@@ -116,11 +153,20 @@ http
       }
       if (Number(headers['content-length']) > 65536)
         return res.writeHead(413).end()
-      function forward(body) {
+      async function forward(body) {
+        const target = backend ? 8000 : 3000
+        const available = await Promise.all(
+          backend ? [ready(8000)] : [ready(3000), ready(8000)],
+        )
+        if (res.destroyed || req.aborted) return
+        if (available.includes(false))
+          return res.writeHead(503, { 'Retry-After': '3' }).end()
         const upstream = http.request(
           {
             hostname: '127.0.0.1',
-            port: backend ? 8000 : 3000,
+            port: target,
+            // Avoid reusing an idle loopback connection after suspension.
+            agent: false,
             path: req.url,
             method: req.method,
             headers,
@@ -130,7 +176,14 @@ http
             response.pipe(res)
           },
         )
-        upstream.on('error', () => {
+        upstream.on('error', (error) => {
+          if (res.destroyed) return
+          readiness.delete(target)
+          console.warn(
+            'Upstream request failed',
+            target,
+            error.code || error.name,
+          )
           if (!res.headersSent) res.writeHead(502).end()
           else res.destroy()
         })
