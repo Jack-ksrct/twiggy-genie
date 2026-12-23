@@ -34,6 +34,8 @@ A grammar constrains Qwen to an intent, query string and quantity. The applicati
 
 The evaluator initially caught a chicken roll ranked as chicken biryani because a restaurant name contained the dish keyword. Dish terms now have to match the dish itself. When no match exists, the assistant declines or asks which preference may change. It does not substitute a different protein.
 
+The planner strips conversational greetings such as “bro” and “hey Genie” from dish matching. During a citywide closure, the server calculates the next opening from the catalog in IST. The optional `upcoming` result uses the same restaurant filters, eligibility checks and prices as live menus. The planner returns a separate `previews` list before any cart action. Only live `picks` support add buttons and references such as “add the first one”. A search that finds no matches while kitchens are open keeps the normal budget and filter explanations.
+
 ## Storage and consent
 
 - Accounts store Argon2id password hashes, profile, active limits, versioned cart and one active quote. PostgreSQL stores token digests. The UI gets a 12-hour HTTP-only SameSite cookie. Each evaluation identity is separate.
