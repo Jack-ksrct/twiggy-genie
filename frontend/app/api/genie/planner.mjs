@@ -209,9 +209,12 @@ export async function runTurn(auth, text, emit = () => {}, version) {
     const named = foodQuery(request)
       .match(/\bfrom (.+?)(?:,|$)/)?.[1]
       ?.trim()
-    const { restaurants, availability } = await call(
+    const { restaurants, availability, upcoming } = await call(
       'search_restaurants',
-      me.cart.items.length ? {} : { explain_servings: q },
+      {
+        include_upcoming: true,
+        ...(me.cart.items.length ? {} : { explain_servings: q }),
+      },
     )
     const maximum =
       me.profile.budget == null
@@ -270,21 +273,34 @@ export async function runTurn(auth, text, emit = () => {}, version) {
         },
       )
     }
-    if (!restaurants.length && !named) {
+    const opening =
+      upcoming &&
+      new Intl.DateTimeFormat('en-US', {
+        timeZone: 'Asia/Kolkata',
+        hour: 'numeric',
+        minute: '2-digit',
+      }).format(new Date(upcoming.opens_at)) + ' IST'
+    const closed = `Kitchens in ${city} are closed right now. The first ones open at ${opening}.`
+    if (upcoming && (limits.eta || me.profile.max_eta))
       return done(
         'unavailable',
-        `I couldn’t find an open kitchen in ${me.profile.city} that meets your limits. Check your delivery city or try again later.`,
+        closed + ' Check delivery times once they open.',
+        { limits },
+      )
+    if (!upcoming && !restaurants.length && !named) {
+      return done(
+        'unavailable',
+        `I couldn’t find a meal in ${city} that fits your filters. Try a different delivery time or review your preferences.`,
         { limits },
       )
     }
     const current = me.cart.items[0]?.restaurant_id
     const otherOnly = /\b(?:another|different|other) restaurants?\b/.test(t)
-    const active = restaurants.filter(
-      (r) =>
-        (!named || r.name.toLowerCase() === named) &&
-        (!otherOnly || r.id !== current),
-    )
-    if (named && !active.length) {
+    const matchesRestaurant = (r) =>
+      (!named || r.name.toLowerCase() === named) &&
+      (!otherOnly || r.id !== current)
+    const active = restaurants.filter(matchesRestaurant)
+    if (!upcoming && named && !active.length) {
       return conflict(
         'RESTAURANT_UNAVAILABLE',
         `I can’t find “${named}” among the available kitchens in ${city}. ` +
@@ -295,6 +311,10 @@ export async function runTurn(auth, text, emit = () => {}, version) {
       )
     }
     const rows = []
+    for (const { restaurant: r, dishes } of upcoming?.menus ?? []) {
+      if (matchesRestaurant(r))
+        rows.push(...dishes.map((d) => ({ ...d, r })))
+    }
     for (let i = 0; i < active.length; i += 4) {
       const batch = await Promise.all(
         active.slice(i, i + 4).map(async (r) => {
@@ -337,6 +357,7 @@ export async function runTurn(auth, text, emit = () => {}, version) {
     const relevance = (d) =>
       keywords.filter((w) => d.name.toLowerCase().includes(w)).length
     if (
+      !upcoming &&
       plan.tool === 'clarify' &&
       !ranked.length &&
       !required.length &&
@@ -372,12 +393,27 @@ export async function runTurn(auth, text, emit = () => {}, version) {
             (x) => x.name === d.name && x.restaurant_id === d.restaurant_id,
           ) === i,
       )
-      .slice(0, 4)
+      .slice(0, upcoming ? 3 : 4)
       .map((d) => ({
         ...d,
         servings: q,
         total_paise: d.price * q * 105 + 2000,
       }))
+    // Keep browsing separate from all cart actions, even for "order" requests.
+    if (upcoming) {
+      if (!picks.length)
+        return done(
+          'unavailable',
+          closed +
+            ' I found no matches on those menus with your current filters.',
+          { limits },
+        )
+      return done(
+        'upcoming',
+        `Kitchens in ${city} are closed until ${opening}. Here’s what you can get then, including tax and delivery. Search again when they open to order.`,
+        { limits, previews: picks, opening },
+      )
+    }
     if (!picks.length) {
       if (!me.cart.items.length && (dessert || required.length)) {
         // A fallback must be selected explicitly. Never substitute it in a draft.

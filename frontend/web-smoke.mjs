@@ -86,6 +86,30 @@ assert.deepEqual(revised.limits, {})
 assert.equal(revised.profile.city, 'Bengaluru')
 // Both fixtures are open 10:00–23:00 IST. Avoid crossing a closing boundary.
 const minutes = (Math.floor(Date.now() / 60000) + 330) % 1440
+if (minutes >= 120 && minutes < 598) {
+  await post('profile', {
+    version: revised.cart.version,
+    profile: { city: 'Chennai', diet: 'nonveg', budget: 5000, allergens: [] },
+  })
+  for (const amount of [300, 500]) {
+    const turn = await post('turn', {
+      text: 'bro suggest me something to eat under ' + amount,
+    })
+    assert.equal(turn.kind, 'upcoming')
+    assert.match(turn.message, /10:00 AM IST/)
+    assert.equal(turn.picks, undefined)
+    assert.ok(turn.previews.length)
+    for (const d of turn.previews) {
+      assert.equal(d.veg_type, 'nonveg')
+      assert.ok(d.total_paise < amount * 100)
+    }
+  }
+  const later = await post('turn', { text: 'order chicken under 500' })
+  assert.equal(later.kind, 'upcoming')
+  assert.ok(!later.trace.includes('add_to_cart'))
+  assert.deepEqual((await post('me')).cart.items, [])
+  console.log('Chennai closed-hours search and read-only previews passed')
+}
 if (minutes >= 600 && minutes < 1378) {
   const first = await post('add_to_cart', {
     restaurant_id: 'R001',

@@ -71,17 +71,40 @@ def exclusions(values):
     return result
 
 
-def available(r, city, now):
-    if not r or r["city"] != city or not r["is_open"]:
-        return False
+def service_hours(r, city):
+    if not r or r.get("city") != city or not r.get("is_open"):
+        return None
     try:
         start, end = [
             datetime.strptime(s, "%H:%M").time() for s in r["open_hours"].split("-")
         ]
     except (KeyError, ValueError, AttributeError):
+        return None
+    return (start, end) if start != end else None
+
+
+def available(r, city, now):
+    hours = service_hours(r, city)
+    if not hours:
         return False
+    start, end = hours
     t = now.astimezone(IST).time()
     return start <= t < end if start <= end else t >= start or t < end
+
+
+def next_city_opening(city, instant):
+    """Return a reopening only when the whole city is currently closed."""
+    local = instant.astimezone(IST)
+    openings = []
+    for r in restaurants.values():
+        hours = service_hours(r, city)
+        if not hours:
+            continue
+        if available(r, city, local):
+            return None
+        start = datetime.combine(local.date(), hours[0], IST)
+        openings.append(start if start > local else start + timedelta(days=1))
+    return min(openings, default=None)
 
 
 def eligible(d, p):

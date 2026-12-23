@@ -31,6 +31,7 @@ from .commerce import (
     eligible,
     exclusions,
     menus,
+    next_city_opening,
     restaurants,
     travel,
 )
@@ -246,11 +247,17 @@ def search_restaurants(
     max_price: int | None = None,
     veg: bool = False,
 ):
+    matches = matching_menus(
+        s, now(), query, cuisine, min_rating, max_eta, max_price, veg
+    )
+    return [r for r, _ in matches]
+
+
+def matching_menus(s, instant, query, cuisine, min_rating, max_eta, max_price, veg):
     p = s.profile
     if (max_eta or p.max_eta) and p.lat is None:
         raise HTTPException(422, "ADDRESS_REQUIRED")
     result = []
-    instant = now()
     for key, r in restaurants.items():
         if not available(r, p.city, instant) or r["rating"] < min_rating:
             continue
@@ -258,7 +265,7 @@ def search_restaurants(
             continue
         minutes = travel(r, p)
         options = [
-            d["prep_minutes"]
+            d
             for d in menus[key]
             if qualifies(d, p, s.limits)
             and (not veg or d["veg_type"] == "veg")
@@ -267,19 +274,22 @@ def search_restaurants(
         ]
         if not options:
             continue
-        eta = None if minutes is None else minutes + min(options)
+        eta = (
+            None
+            if minutes is None
+            else minutes + min(d["prep_minutes"] for d in options)
+        )
         if max_eta and eta > max_eta:
             continue
-        result.append(
-            dict(
-                id=key,
-                name=r["name"],
-                rating=r["rating"],
-                cuisine=r["cuisine"],
-                provisional_minutes=eta,
-            )
-        )
-    return sorted(result, key=lambda row: -row["rating"])
+        restaurant = {
+            "id": key,
+            "name": r["name"],
+            "rating": r["rating"],
+            "cuisine": r["cuisine"],
+            "provisional_minutes": eta,
+        }
+        result.append((restaurant, options))
+    return sorted(result, key=lambda pair: -pair[0]["rating"])
 
 
 @app.get("/api/restaurants/{restaurant_id}/menu")
@@ -674,18 +684,29 @@ def search(
     max_price: int | None = None,
     veg: bool = False,
     explain_servings: StrictInt | None = None,
+    include_upcoming: bool = False,
 ) -> contracts.Restaurants:
-    """Find eligible restaurants. Optionally give citywide price/time bounds for equal servings."""
-    result = {
-        "restaurants": search_restaurants(
-            query, cuisine, min_rating, max_eta, ctx, max_price, veg
-        )
-    }
+    """Find open restaurants with optional price/time bounds. Upcoming menus are for browsing only."""
+    instant = now()
+    filters = (query, cuisine, min_rating, max_eta, max_price, veg)
+    live = matching_menus(ctx, instant, *filters)
+    result = {"restaurants": [r for r, _ in live]}
+    if include_upcoming and not live:
+        opening = next_city_opening(ctx.profile.city, instant)
+        if opening:
+            # Never imply a current delivery deadline can be met after a wait.
+            previews = []
+            if not (max_eta or ctx.profile.max_eta):
+                previews = [
+                    {"restaurant": r, "dishes": priced_menu(rows, ctx.profile)}
+                    for r, rows in matching_menus(ctx, opening, *filters)
+                ]
+            result["upcoming"] = {"opens_at": opening.isoformat(), "menus": previews}
     if explain_servings is not None:
         if not 1 <= explain_servings <= 99:
             raise ValueError("Servings must be between 1 and 99")
         result["availability"] = availability_bounds(
-            ctx.profile, ctx.limits, explain_servings, now()
+            ctx.profile, ctx.limits, explain_servings, instant
         )
     return result
 
@@ -699,11 +720,14 @@ def menu(
     spice_level: int | None = None,
 ) -> contracts.Menu:
     """List eligible dishes with single-serving total and estimated delivery."""
-    s = ctx
-    rows = get_menu(restaurant_id, max_price, spice_level, s)
+    rows = get_menu(restaurant_id, max_price, spice_level, ctx)
+    return {"dishes": priced_menu(rows, ctx.profile)}
+
+
+def priced_menu(rows, profile):
     result = []
     for d in rows:
-        b = bill({d["id"]: 1}, s.profile)
+        b = bill({d["id"]: 1}, profile)
         result.append(
             dict(
                 d,
@@ -711,7 +735,7 @@ def menu(
                 total_paise=b["total_paise"],
             )
         )
-    return {"dishes": result}
+    return result
 
 
 @server.tool(name="add_to_cart")

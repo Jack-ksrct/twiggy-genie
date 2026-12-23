@@ -18,7 +18,6 @@ import {
   Soup,
   Clock3,
   Check,
-  Terminal,
   LoaderCircle,
   Trash2,
   ShieldCheck,
@@ -57,6 +56,22 @@ const orderLabels = {
   OUT_FOR_DELIVERY: 'On the way',
   DELIVERED: 'Delivered',
   CANCELLED: 'Cancelled',
+}
+
+function DishDetails({ dish }) {
+  return (
+    <small>
+      {dish.veg_type === 'veg'
+        ? 'Veg'
+        : dish.veg_type === 'egg'
+          ? 'Egg'
+          : 'Non-veg'}{' '}
+      · Spice {dish.spice_level}/5 ·{' '}
+      {dish.allergens.length
+        ? dish.allergens.map((a) => a.replace('_', ' ')).join(', ')
+        : 'No listed allergens'}
+    </small>
+  )
 }
 
 function MealDialog({ title, close, children }) {
@@ -465,6 +480,7 @@ export default function Page() {
     [trace, setTrace] = useState(''),
     [filters, setFilters] = useState({})
   const scroll = useRef(),
+    latestMenu = useRef(),
     init = useRef(false),
     lock = useRef(false)
   const say = (text, extra = {}) =>
@@ -536,7 +552,11 @@ export default function Page() {
     [history, setHistory] = useState([])
   function retirePicks() {
     setMessages((list) =>
-      list.map((m) => (m.picks ? { ...m, picks: undefined, stale: true } : m)),
+      list.map((m) =>
+        m.picks || m.previews
+          ? { ...m, picks: undefined, previews: undefined, stale: true }
+          : m,
+      ),
     )
   }
   function updateOrder(next) {
@@ -694,7 +714,14 @@ export default function Page() {
       .catch(() => say('Connection failed. Start a new chat to retry.'))
   }, [])
   useEffect(() => {
-    if (scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight
+    const history = scroll.current
+    if (!history) return
+    // Keep the speaker and the first dish visible when a reply fills the chat.
+    const menu = latestMenu.current
+    if (!busy && menu)
+      history.scrollTop +=
+        menu.getBoundingClientRect().top - history.getBoundingClientRect().top - 12
+    else history.scrollTop = history.scrollHeight
   }, [messages, busy, trace])
   const activeIds = orders
     .filter((o) => !['DELIVERED', 'CANCELLED'].includes(o.status))
@@ -853,7 +880,7 @@ export default function Page() {
           count++
           for (const d of row.dishes) rows.push({ ...d, r: row.r })
         }
-        setTrace('get_menu · ' + count + ' of ' + total + ' restaurants')
+        setTrace('Genie is checking menus…')
       },
     )
     const picks = rank(rows, text, f)
@@ -997,6 +1024,10 @@ export default function Page() {
           ({ first: 1, second: 2, third: 3, fourth: 4 }[choice[1]] ||
             Number(choice[1])) - 1
         const d = latestPick(messages, index)
+        if (!d && messages.findLast((m) => m.search)?.previews)
+          return say(
+            'Those dishes are for later. Search again once the kitchens open to order.',
+          )
         if (!d) return say('Which meal would you like me to look up?')
         return change(
           d,
@@ -1015,7 +1046,11 @@ export default function Page() {
               : 'Genie · ' + row.reply,
           )
         if (row.progress)
-          setTrace(row.progress + (row.count ? ' · ' + row.count : ''))
+          setTrace(
+            row.progress === 'get_menu' || row.progress === 'search_restaurants'
+              ? 'Genie is checking menus…'
+              : 'Genie is working on it…',
+          )
         if (row.result) response = row.result
       })
       if (!response) throw Error('Interrupted')
@@ -1054,6 +1089,8 @@ export default function Page() {
       say(message, {
         search,
         picks,
+        previews: response.previews,
+        opening: response.opening,
         followUp,
         bill: bill?.receipt || (kind === 'view' ? updated : null),
         tools,
@@ -1210,15 +1247,17 @@ export default function Page() {
                       {m.text}
                     </div>
                   ) : (
-                    <article key={i}>
+                    <article
+                      key={i}
+                      ref={
+                        i === messages.length - 1 && (m.picks || m.previews)
+                          ? latestMenu
+                          : null
+                      }
+                    >
                       <Genie size={40} />
                       <div>
-                        {m.tools && (
-                          <small className="tool">
-                            <Terminal size={14} />
-                            {m.tools}
-                          </small>
-                        )}
+                        <strong className="speaker">Genie</strong>
                         {m.text}
                         {m.followUp && i === messages.length - 1 && (
                           <div>
@@ -1235,6 +1274,26 @@ export default function Page() {
                         {m.stale && (
                           <small>Earlier suggestions · Search updated</small>
                         )}
+                        {m.previews && (
+                          <div className="upcoming">
+                            <div className="opening">
+                              <Clock3 size={15} /> Opens at {m.opening}
+                            </div>
+                            {m.previews.map((d) => (
+                              <div className="later" key={d.id}>
+                                <div>
+                                  <strong>
+                                    {d.servings > 1 && d.servings + ' × '}
+                                    {d.name}
+                                  </strong>
+                                  <small>{d.r.name}</small>
+                                  <DishDetails dish={d} />
+                                </div>
+                                <strong>{money(d.total_paise)}</strong>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                         {m.picks?.map((d) => (
                           <div className="dish" key={d.id}>
                             <div>
@@ -1243,19 +1302,7 @@ export default function Page() {
                                 {d.r.name} · ★ {d.rating} · ~
                                 {d.estimated_minutes} min
                               </small>
-                              <small>
-                                {d.veg_type === 'veg'
-                                  ? 'Veg'
-                                  : d.veg_type === 'egg'
-                                    ? 'Egg'
-                                    : 'Non-veg'}{' '}
-                                · Spice {d.spice_level}/5 ·{' '}
-                                {d.allergens.length
-                                  ? d.allergens
-                                      .map((a) => a.replace('_', ' '))
-                                      .join(', ')
-                                  : 'No listed allergens'}
-                              </small>
+                              <DishDetails dish={d} />
                               <small className="dishPrice">
                                 {money(d.price * 100 * (d.servings ?? 1))} food
                                 + {money(d.price * 5 * (d.servings ?? 1))} tax +
@@ -1293,14 +1340,20 @@ export default function Page() {
                           </div>
                         ))}
                         {m.bill && <Bill cart={m.bill} detail />}
+                        {m.tools && (
+                          <details className="steps">
+                            <summary>View steps</summary>
+                            <code>{m.tools}</code>
+                          </details>
+                        )}
                       </div>
                     </article>
                   ),
                 )}
                 {busy && (
-                  <small className="tool">
+                  <small className="progress" role="status">
                     <LoaderCircle className="spin" size={16} />
-                    {trace || 'Checking…'}
+                    {trace || 'Genie is checking…'}
                   </small>
                 )}
                 {quote && !busy && (

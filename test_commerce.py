@@ -69,6 +69,66 @@ class CommerceTests(unittest.TestCase):
         self.assertIsNone(closed["fastest_in_budget"])
         self.assertIsNone(closed["cheapest_on_time_paise"])
 
+    def test_upcoming_menus_are_separate_and_cannot_be_ordered(self):
+        profile = api.store.clean(
+            api.Profile(city="Chennai", diet="nonveg", budget=5000, allergens=["dairy"])
+        )
+        session = api.store.Session(
+            None, "guest", None, profile, {"cap": 29999}, {}, 0, None
+        )
+        search = api.search.__wrapped__
+        before_open = api.now().replace(hour=9, minute=59)
+        with patch.object(api, "now", return_value=before_open):
+            self.assertEqual(search(session), {"restaurants": []})
+            result = search(session, include_upcoming=True, explain_servings=1)
+            self.assertEqual(result["restaurants"], [])
+            self.assertIsNone(result["availability"]["minimum_total_paise"])
+            future = result["upcoming"]
+            self.assertEqual(future["opens_at"], "2026-12-21T10:00:00+05:30")
+            items = [d for menu in future["menus"] for d in menu["dishes"]]
+            self.assertTrue(items)
+            for dish in items:
+                self.assertEqual(dish["veg_type"], "nonveg")
+                self.assertTrue(api.eligible(dish, profile))
+                self.assertLess(dish["total_paise"], 30000)
+                self.assertEqual(dish["total_paise"], dish["price"] * 105 + 2000)
+            line = api.Line(
+                restaurant_id=items[0]["restaurant_id"],
+                dish_id=items[0]["id"],
+                quantity=1,
+            )
+            with self.assertRaises(api.HTTPException) as error:
+                api.add_to_cart(line, session)
+            self.assertIn("UNAVAILABLE", error.exception.detail["reasons"])
+            self.assertEqual(session.cart, {})
+            self.assertEqual(
+                search(session, include_upcoming=True, max_eta=20)["upcoming"]["menus"],
+                [],
+            )
+        with patch.object(
+            api, "now", return_value=before_open.replace(hour=10, minute=0)
+        ):
+            result = search(session, include_upcoming=True)
+            self.assertTrue(result["restaurants"])
+            self.assertNotIn("upcoming", result)
+            self.assertEqual(
+                api.add_to_cart(line, session)["items"][0]["id"], line.dish_id
+            )
+
+    def test_only_citywide_closure_offers_a_later_menu(self):
+        profile = api.store.clean(api.Profile(city="Chennai", diet="all", budget=10))
+        session = api.store.Session(None, "guest", None, profile, {}, {}, 0, None)
+        for hour in (1, 10, 19, 23):
+            with patch.object(api, "now", return_value=api.now().replace(hour=hour)):
+                self.assertEqual(
+                    api.search.__wrapped__(session, include_upcoming=True),
+                    {"restaurants": []},
+                )
+        with patch.object(api, "now", return_value=api.now().replace(hour=2)):
+            later = api.search.__wrapped__(session, include_upcoming=True)["upcoming"]
+            self.assertEqual(later["menus"], [])
+            self.assertIn("10:00:00+05:30", later["opens_at"])
+
     def test_rejected_replacement_preserves_cart_and_quote(self):
         quote = self.preview()
         before = self.account()["cart"]

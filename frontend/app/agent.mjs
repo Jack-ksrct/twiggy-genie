@@ -316,6 +316,7 @@ export function matches(d, f) {
 }
 export function foodQuery(text) {
   return text
+    .replace(/^(?:(?:hi|hey|hello|bro|genie)\b[\s,!?.]*)+/i, '')
     .replace(timePhrase, ' ')
     .replace(pricePhrase, ' ')
     .replace(

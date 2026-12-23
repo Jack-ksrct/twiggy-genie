@@ -18,11 +18,6 @@ class Availability(TypedDict):
     cheapest_on_time_paise: int | None
 
 
-class Restaurants(TypedDict):
-    restaurants: list[Restaurant]
-    availability: NotRequired[Availability | None]
-
-
 class Dish(TypedDict):
     id: str
     restaurant_id: str
@@ -41,6 +36,21 @@ class Dish(TypedDict):
 
 class Menu(TypedDict):
     dishes: list[Dish]
+
+
+class UpcomingMenu(Menu):
+    restaurant: Restaurant
+
+
+class Upcoming(TypedDict):
+    opens_at: str
+    menus: list[UpcomingMenu]
+
+
+class Restaurants(TypedDict):
+    restaurants: list[Restaurant]
+    availability: NotRequired[Availability | None]
+    upcoming: NotRequired[Upcoming | None]
 
 
 class Bill(TypedDict):

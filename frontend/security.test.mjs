@@ -17,6 +17,33 @@ import {
 } from './app/agent.mjs'
 import { runTurn } from './app/api/genie/planner.mjs'
 
+test('casual greetings do not become required dish names', () => {
+  const dish = {
+    name: 'Chettinad Chicken',
+    total_paise: 21320,
+    estimated_minutes: 23,
+    r: { name: 'Biryani Co 42', cuisine: 'South Indian' },
+  }
+  for (const text of [
+    'bro suggest me something to eat under 300',
+    'hey Genie, suggest me something to eat under 500',
+  ]) {
+    assert.equal(foodQuery(text), '')
+    assert.deepEqual(rank([dish], text, parse(text)), [dish])
+  }
+  assert.equal(foodQuery('bro, show me broccoli under 300'), 'broccoli')
+  assert.equal(foodQuery('hey genie, suggest chicken under 300'), 'chicken')
+})
+
+test('closed menu previews never count as suggestions for an add command', () => {
+  const first = { id: 'D0001' }
+  const messages = [
+    { search: true, picks: [first] },
+    { search: true, previews: [first] },
+  ]
+  assert.equal(latestPick(messages, 0), undefined)
+})
+
 test('mixed allergy requests stop before model or account access', async () => {
   for (const text of [
     'I am allergic to peanuts and sesame',

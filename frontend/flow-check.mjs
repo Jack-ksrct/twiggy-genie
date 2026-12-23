@@ -24,6 +24,19 @@ const auth =
 const state = () => rest('/api/me', 'GET', undefined, auth)
 const client = await connect(auth, true)
 try {
+  for (const amount of [300, 500]) {
+    const turn = await runTurn(
+      auth,
+      'bro suggest me something to eat under ' + amount,
+    )
+    assert.equal(turn.kind, 'suggest')
+    assert.ok(
+      turn.picks.length && turn.picks.every((d) => d.total_paise < amount * 100),
+    )
+    assert.equal(turn.previews, undefined)
+    assert.deepEqual((await state()).cart.items, [])
+  }
+  console.log('Chennai casual searches under ₹300 and ₹500 passed')
   const mixed = await runTurn(
     auth,
     'My budget is 5k, suggest spicy food under ₹300',

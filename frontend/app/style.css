@@ -58,7 +58,7 @@ header,
 .actions,
 .dish,
 .step,
-.tool,
+.progress,
 .bottom small {
   display: flex;
   align-items: center;
@@ -497,12 +497,59 @@ article > div {
   flex: 1;
   min-width: 0;
 }
-.tool {
+.speaker {
+  display: block;
+  color: var(--accent);
+  font-size: 14px;
+  margin: 2px 0 4px;
+}
+.steps {
+  margin-top: 7px;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.steps summary {
+  width: fit-content;
+  padding: 4px 0;
+  cursor: pointer;
+}
+.steps summary:hover {
+  color: var(--accent);
+}
+.progress {
   gap: 6px;
-  font: 12px/1.5 monospace;
   color: #765642;
   overflow-wrap: anywhere;
   margin: 5px 0 8px;
+}
+.upcoming {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  overflow: hidden;
+  margin-top: 12px;
+}
+.opening {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--leaf);
+  background: #f0f5ed;
+  padding: 9px 14px;
+}
+.later {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  padding: 11px 14px;
+  border-top: 1px solid var(--line);
+}
+.later > strong {
+  font-variant-numeric: tabular-nums;
+  color: var(--leaf);
 }
 .dish,
 article .bill,
@@ -786,7 +833,7 @@ article .bill .total {
 .dish strong {
   font-size: 16px;
 }
-.tool svg {
+.progress svg {
   flex: none;
 }
 header button {
