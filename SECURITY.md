@@ -29,10 +29,12 @@ Reload open tabs after upgrading. Sessions that predate the separation of web an
 
 ## What ran
 
+The [latest Linux run](https://github.com/Jack-ksrct/twiggy-genie/actions/runs/51401377297) exercised [13e6f08](https://github.com/Jack-ksrct/twiggy-genie/commit/13e6f08516da17e287fa846413699d6d117fe7cd), including current catalog hours on old chats, exact dish lookups, denial of stale versions, a simulated first page during startup, prompt completion of optional MCP GETs and a zero exit code on a normal container stop. The dependency reviews below are separate earlier checks.
+
 | Check | Evidence | Result |
 |---|---|---|
-| Python unit and PostgreSQL integration | test_api.py, test_commerce.py, test_security.py, test_chats.py | 59 passed |
-| Gateway, browser policy, language and account-specific ranking | frontend/security.test.mjs | 36 passed on Linux |
+| Python unit and PostgreSQL integration | test_api.py, test_commerce.py, test_security.py, test_chats.py | 60 passed |
+| Gateway, browser policy, hours, language and account-specific ranking | frontend/security.test.mjs | 38 passed on Linux |
 | Delayed startup | runtime/startup.test.mjs | The old gateway returned 502. The updated gateway returned 200 for the home page and forwarded the concurrent POST exactly once. |
 | Saved conversations | Browser and frontend/web-smoke.mjs | Two guest conversations survived refresh, New chat and an app restart. Search found an older message. Opt-in at signup retained both. Logout hid them and signing back in restored the most recent conversation. The gateway check covered retry, opt-out and deletion. |
 | Multi-turn ordering | frontend/flow-check.mjs | Passed with Qwen and real MCP calls locally and on Linux. Replayed cart changes, stale previews and a superseded quote were rejected. |

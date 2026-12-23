@@ -94,6 +94,8 @@ Run `node frontend/smoke.mjs` against the default local API during Mumbai restau
 
 ## Reproduce the evaluation
 
+**Current release.** The [Linux run for 13e6f08](https://github.com/Jack-ksrct/twiggy-genie/actions/runs/51401377297) passed 60 backend tests, 38 JavaScript checks, the delayed-start regression and graceful container shutdown. It tested live hours, old menu lookups, duplicate dish names, price recalculation, Tanglish, account-specific suggestions and the public MCP contract. The 40 original intents produced **33 passes (82.5%)**, seven independently verified catalog conflicts and **zero detected constraint violations**. All seven separate follow-up simulations succeeded. Means were 8.97 MCP calls and 4,266.02 ms per original intent. The local model ran 34 times, with $0 in external inference charges. This single-user container run does not predict hidden tests.
+
 Keep the model running. From a second PowerShell 7 terminal run the following against the local dedicated databases.
 
 ```powershell
