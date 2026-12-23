@@ -95,6 +95,80 @@ try {
   assert.deepEqual(last.orders, [])
   assert.deepEqual(last.cart.items, [])
   console.log('Multi-turn menu, filters, stale tabs and consent checks passed')
+  const reset = await rest(
+    '/api/chat/reset',
+    'POST',
+    { version: last.cart.version },
+    auth,
+  )
+  const first = await invoke(client, 'add_to_cart', {
+    restaurant_id: 'R120',
+    dish_id: 'D2991',
+    quantity: 2,
+    version: reset.cart.version,
+  })
+  const pair = await invoke(client, 'add_to_cart', {
+    restaurant_id: 'R120',
+    dish_id: 'D2990',
+    quantity: 1,
+    version: first.version,
+  })
+  const readLines = (bill) => bill.items.map((d) => [d.id, d.quantity])
+  assert.deepEqual(readLines(pair), [
+    ['D2991', 2],
+    ['D2990', 1],
+  ])
+  const patch = {
+    restaurant_id: 'R120',
+    dish_id: 'D2991',
+    quantity: 3,
+    version: pair.version,
+  }
+  const changed = await rest('/api/cart', 'PATCH', patch, auth)
+  await assert.rejects(rest('/api/cart', 'PATCH', patch, auth), /STALE_CART/)
+  assert.deepEqual(readLines(changed), [
+    ['D2991', 3],
+    ['D2990', 1],
+  ])
+  assert.equal(changed.total_paise, 79280)
+  const again = await invoke(client, 'add_to_cart', {
+    restaurant_id: 'R120',
+    dish_id: 'D2991',
+    quantity: 1,
+    version: changed.version,
+  })
+  const revised = await rest(
+    '/api/cart',
+    'PATCH',
+    { ...patch, version: again.version, quantity: 2 },
+    auth,
+  )
+  assert.deepEqual(readLines(revised), readLines(pair))
+  const preview = await invoke(client, 'preview_order', {
+    version: revised.version,
+  })
+  assert.deepEqual(readLines(preview.receipt), readLines(pair))
+  assert.equal(preview.receipt.total_paise, 59960)
+  const removed = await rest(
+    '/api/cart',
+    'PATCH',
+    { ...patch, version: revised.version, quantity: 0 },
+    auth,
+  )
+  assert.deepEqual(readLines(removed), [['D2990', 1]])
+  await assert.rejects(
+    rest(
+      '/api/approve',
+      'POST',
+      { confirmation_id: preview.confirmation_id },
+      auth,
+    ),
+    /PREVIEW_REQUIRED/,
+  )
+  assert.deepEqual((await state()).orders, [])
+  console.log(
+    'Two-item cart, repeat add, quantity, review and removal checks passed',
+  )
 } finally {
   await client.close()
 }

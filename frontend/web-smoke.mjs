@@ -153,6 +153,19 @@ if (minutes >= 1080 || minutes < 118) {
   assert.equal(next.total_paise, 59960)
   assert.equal(next.limits.cap, 29999)
   assert.deepEqual(next.limits.profile_budget_for, ['R120'])
+  const less = await post('quantity', {
+    ...line,
+    quantity: 2,
+    version: next.version,
+  })
+  assert.equal(less.total_paise, 40640)
+  const old = await post(
+    'quantity',
+    { ...line, quantity: 0, version: next.version },
+    400,
+  )
+  assert.equal(old.error, 'STALE_CART')
+  assert.deepEqual((await post('me')).cart, less)
   const account = await post('me')
   assert.equal(account.profile.budget, 5000)
   assert.equal(account.orders.length, 0)

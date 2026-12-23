@@ -77,6 +77,7 @@ export async function POST(request) {
       [
         'profile',
         'edit',
+        'quantity',
         'add_to_cart',
         'turn',
         'preview_order',
@@ -97,6 +98,8 @@ export async function POST(request) {
       return Response.json(await rest('/api/decline', 'POST', args, auth))
     if (name === 'edit')
       return Response.json(await rest('/api/cart', 'PUT', args, auth))
+    if (name === 'quantity')
+      return Response.json(await rest('/api/cart', 'PATCH', args, auth))
     if (name === 'turn' || name === 'discover') {
       const stream = new ReadableStream({
         async start(controller) {

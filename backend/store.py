@@ -27,6 +27,7 @@ create table if not exists tokens(
  expires timestamptz not null);
 alter table accounts add column if not exists created_at timestamptz not null default now();
 alter table accounts add column if not exists saved_drafts jsonb not null default '{}';
+alter table accounts add column if not exists cart_line_order text[] not null default '{}';
 create index if not exists guest_retention_idx on accounts(created_at) where email is null;
 create index if not exists token_owner_idx on tokens(owner);
 create table if not exists auth_windows(
@@ -208,17 +209,30 @@ def owner_for(db, token, audience="web"):
 def transaction(token, audience="web"):
     with database().connection() as db:
         owner = owner_for(db, token, audience)
-        email, profile, limits, cart, version, quote, drafts = db.execute(
-            "select email,profile,constraints_json,cart,version,active_quote,saved_drafts from accounts where id=%s for update",
+        email, profile, limits, cart, version, quote, drafts, line_order = db.execute(
+            """select email,profile,constraints_json,cart,version,active_quote,
+                      saved_drafts,cart_line_order from accounts where id=%s for update""",
             (owner,),
         ).fetchone()
+        # JSONB object keys have no insertion order. Dish IDs are unique across
+        # restaurants, so one ordered list covers both active and saved carts.
+        # Existing carts without metadata keep the order in which we found them.
+        if line_order:
+            positions = {key: i for i, key in enumerate(line_order)}
+
+            def ordered(items):
+                keys = sorted(items, key=lambda k: positions.get(k, len(line_order)))
+                return {key: items[key] for key in keys}
+
+            cart = ordered(cart)
+            drafts = {key: ordered(items) for key, items in drafts.items()}
         s = Session(
             db, owner, email, Profile(**profile), limits, cart, version, quote, drafts
         )
         yield s
         db.execute(
             """update accounts set profile=%s,constraints_json=%s,cart=%s,version=%s,
-                      active_quote=%s,saved_drafts=%s where id=%s""",
+                      active_quote=%s,saved_drafts=%s,cart_line_order=%s where id=%s""",
             (
                 Jsonb(s.base.model_dump()),
                 Jsonb(s.limits),
@@ -226,6 +240,7 @@ def transaction(token, audience="web"):
                 s.version,
                 Jsonb(s.quote) if s.quote else None,
                 Jsonb(s.drafts),
+                [key for items in (s.cart, *s.drafts.values()) for key in items],
                 owner,
             ),
         )

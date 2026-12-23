@@ -528,6 +528,17 @@ article .bill,
 .step button {
   padding: 10px;
 }
+.step output {
+  min-width: 2ch;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.unitPrice {
+  display: block;
+  color: var(--muted);
+  margin-top: 4px;
+  font-size: 13px;
+}
 .item {
   margin: 0 22px;
   padding: 18px 0;

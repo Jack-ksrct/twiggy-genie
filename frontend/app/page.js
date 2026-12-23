@@ -31,6 +31,7 @@ import {
   diets,
   mealPreferences,
   budgetDecision,
+  withQuantity,
   capLabel,
   money,
   line,
@@ -635,19 +636,24 @@ export default function Page() {
   }
   async function switchDraft(restaurant_id, dish, discard = false) {
     setPendingDish(null)
-    const items = discard
-      ? []
-      : [
-          ...(drafts.find((b) => b.items[0].restaurant_id === restaurant_id)
-            ?.items ?? []),
-        ]
+    const saved = drafts.find((b) => b.items[0].restaurant_id === restaurant_id)
+    let items = discard ? [] : (saved?.items ?? [])
     if (dish) {
-      const i = items.findIndex((d) => d.id === dish.id)
-      const quantity = (items[i]?.quantity ?? 0) + (dish.servings ?? 1)
-      if (quantity > 99) throw Error('QUANTITY_LIMIT')
-      items[i < 0 ? items.length : i] = { ...dish, quantity }
+      const existing = items.find((d) => d.id === dish.id)
+      items = withQuantity(
+        items,
+        dish,
+        (existing?.quantity ?? 0) + (dish.servings ?? 1),
+        true,
+      )
     }
-    return withBudget(items, async (approved_total_paise) => {
+    // Reopen an over-budget draft for reductions without approving a new bill.
+    const editOnly =
+      !dish &&
+      !discard &&
+      (budgetDecision(items, profile, filters)?.hard ||
+        saved?.conflicts.some((reason) => reason !== 'BUDGET_EXCEEDED'))
+    return withBudget(editOnly ? [] : items, async (approved_total_paise) => {
       const result = await call('draft', {
         version: cart.version,
         restaurant_id,
@@ -736,13 +742,13 @@ export default function Page() {
       if (cart.items.length) return setPendingDish(d)
       return switchDraft(d.restaurant_id, d)
     }
-    const items = cart.items.filter((x) => x.id !== d.id)
-    if (q) items.push({ ...d, quantity: q })
+    const items = withQuantity(cart.items, d, q, add)
     if (items.some((x) => x.restaurant_id !== d.restaurant_id))
       return say(
         'Your cart is with another restaurant. Remove those items first if you’d like to switch.',
       )
-    const reducing = q < (cart.items.find((x) => x.id === d.id)?.quantity ?? 0)
+    const existing = cart.items.find((x) => x.id === d.id)
+    const reducing = q < (existing?.quantity ?? 0)
     if (!reducing) check(items)
     return withBudget(reducing ? [] : items, async (approved) => {
       const useMcp = add && !approved
@@ -751,7 +757,13 @@ export default function Page() {
             ...line(d, d.servings ?? 1),
             version: cart.version,
           })
-        : await saveLines(items, approved)
+        : existing
+          ? await call('quantity', {
+              version: cart.version,
+              ...line(d, q),
+              approved_total_paise: approved,
+            })
+          : await saveLines(items, approved)
       setQuote(null)
       setCart(c)
       setFilters(c.limits)
@@ -764,7 +776,13 @@ export default function Page() {
               money(c.total_paise) +
               '.'
           : 'Removed ' + d.name + '.',
-        { tools: useMcp ? 'add_to_cart' : 'PUT /api/cart' },
+        {
+          tools: useMcp
+            ? 'add_to_cart'
+            : existing
+              ? 'Update quantity'
+              : 'Update cart',
+        },
       )
     })
   }
@@ -1101,9 +1119,15 @@ export default function Page() {
           className="mobile"
           onClick={() => setDrawer(true)}
           aria-label="Cart"
+          title={
+            count +
+            ' in your cart, ' +
+            (totalCount - count) +
+            ' saved for later'
+          }
         >
           <ShoppingBag size={21} />
-          {totalCount}
+          {count}
         </button>
         <button
           disabled={busy || !sessionTag}
@@ -1356,7 +1380,7 @@ export default function Page() {
         <aside className={drawer ? 'open' : ''}>
           <div className="carthead">
             <ShoppingBag size={21} />
-            Your cart <span>{totalCount}</span>
+            Your cart <span>{count}</span>
             <button
               className="mobile"
               aria-label="Close cart"
@@ -1405,8 +1429,11 @@ export default function Page() {
                 )
               )}
               {cart.items.map((d) => (
-                <div className="item" key={d.id}>
+                <div className="item" key={d.id} data-dish-id={d.id}>
                   <strong>{d.name}</strong>
+                  <small className="unitPrice">
+                    {money(d.price * 100)} each
+                  </small>
                   <div className="row">
                     <div className="step">
                       <button
@@ -1424,9 +1451,11 @@ export default function Page() {
                           <Minus size={14} />
                         )}
                       </button>
-                      {d.quantity}
+                      <output aria-label={'Quantity of ' + d.name}>
+                        {d.quantity}
+                      </output>
                       <button
-                        disabled={busy}
+                        disabled={busy || d.quantity >= 99}
                         aria-label={'Increase quantity of ' + d.name}
                         onClick={() => edit(d, d.quantity + 1)}
                       >
@@ -1442,7 +1471,7 @@ export default function Page() {
                   className="drafts"
                   aria-label="Saved restaurant selections"
                 >
-                  <h3>Saved for later</h3>
+                  <h3>Saved for later · {totalCount - count}</h3>
                   <small>Separate bills and delivery fees</small>
                   {drafts.map((b) => {
                     const id = b.items[0].restaurant_id

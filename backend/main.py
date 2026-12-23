@@ -416,19 +416,60 @@ def replace_cart(lines: list[Line] | CartEdit, s=Depends(current, scope="functio
         return dict(result, version=s.version)
 
 
+class QuantityEdit(Revision):
+    restaurant_id: str
+    dish_id: str
+    quantity: int = Field(ge=0, le=99)
+    approved_total_paise: int | None = Field(default=None, gt=0)
+
+
+def set_quantity(s, edit: QuantityEdit, *, allow_new=False):
+    """Change only the named line in the locked account and reprice the bill."""
+    edit.check(s)
+    key = edit.dish_id
+    if not allow_new and key not in s.cart:
+        raise HTTPException(409, "STALE_CART")
+    if key not in dishes or dishes[key]["restaurant_id"] != edit.restaurant_id:
+        raise HTTPException(422, "INVALID_LINE")
+    candidate = s.cart.copy()
+    if edit.quantity:
+        candidate[key] = edit.quantity
+    else:
+        del candidate[key]
+    return replace_cart(
+        CartEdit(
+            version=edit.version,
+            approved_total_paise=edit.approved_total_paise,
+            items=[
+                Line(restaurant_id=dishes[k]["restaurant_id"], dish_id=k, quantity=q)
+                for k, q in candidate.items()
+            ],
+        ),
+        s,
+    )
+
+
+@app.patch("/api/cart")
+def change_quantity(edit: QuantityEdit, s=Depends(current, scope="function")):
+    with lock:
+        return set_quantity(s, edit)
+
+
 @app.post("/api/cart")
 def add_to_cart(line: Line, s=Depends(current, scope="function")):
     with lock:
         quantity = line.quantity + s.cart.get(line.dish_id, 0)
         if quantity > 99:
             raise HTTPException(422, "QUANTITY_LIMIT")
-        others = [
-            Line(restaurant_id=dishes[k]["restaurant_id"], dish_id=k, quantity=q)
-            for k, q in s.cart.items()
-            if k != line.dish_id
-        ]
-        return replace_cart(
-            others + [line.model_copy(update={"quantity": quantity})], s
+        return set_quantity(
+            s,
+            QuantityEdit(
+                version=s.version,
+                restaurant_id=line.restaurant_id,
+                dish_id=line.dish_id,
+                quantity=quantity,
+            ),
+            allow_new=True,
         )
 
 
@@ -458,6 +499,13 @@ def change_draft(body: DraftChange, s=Depends(current, scope="function")):
         if active:
             s.drafts[active] = s.cart
         s.cart = s.drafts.pop(target, {})
+        if not body.add and body.approved_total_paise is None:
+            # A lower profile maximum or shorter ETA must not trap a saved
+            # selection. Reopen it for edits without adding or approving food.
+            # The snapshot still reports conflicts and blocks preview.
+            s.quote = None
+            s.version += 1
+            return me(s)
         candidate = s.cart.copy()
         if body.add:
             key = body.add.dish_id

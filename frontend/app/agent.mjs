@@ -73,6 +73,21 @@ export function orderStatus(current, next) {
   }
 }
 
+// Keep every existing row in place. Only a new dish goes to the end.
+export function withQuantity(items, dish, quantity, adding = false) {
+  if (!Number.isInteger(quantity) || quantity < 0 || quantity > 99)
+    throw Error('QUANTITY_LIMIT')
+  const index = items.findIndex((item) => item.id === dish.id)
+  if (index < 0) {
+    if (!adding || !quantity) throw Error('STALE_CART')
+    return [...items, { ...dish, quantity }]
+  }
+  if (items[index].restaurant_id !== dish.restaurant_id)
+    throw Error('STALE_CART')
+  if (!quantity) return items.filter((item) => item.id !== dish.id)
+  return items.map((item, i) => (i === index ? { ...item, quantity } : item))
+}
+
 // Preview the proposed bill in integer paise. The server reprices it on save.
 export function budgetDecision(items, profile, filters) {
   if (!items.length) return null

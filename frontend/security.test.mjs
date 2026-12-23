@@ -8,6 +8,7 @@ import {
   foodQuery,
   latestPick,
   orderStatus,
+  withQuantity,
   exclusionClarification,
   mealPreferences,
   openSession,
@@ -436,6 +437,63 @@ test('ordinal add never selects a pick from before an unsuccessful search', () =
   )
 })
 
+test('cart steppers update one dish ID, preserving other quantities and positions', () => {
+  const left = Object.freeze({
+    restaurant_id: 'R001',
+    id: 'D0004',
+    name: 'Rava Upma',
+    price: 286,
+    quantity: 2,
+  })
+  const right = Object.freeze({ ...left, id: 'D0003', price: 343, quantity: 1 })
+  const initial = Object.freeze([left, right])
+  const plus = withQuantity(initial, left, 3)
+  assert.deepEqual(
+    plus.map((d) => [d.id, d.quantity]),
+    [
+      ['D0004', 3],
+      ['D0003', 1],
+    ],
+  )
+  assert.equal(plus[1], right)
+  const minus = withQuantity(plus, left, 2)
+  assert.deepEqual(minus, initial)
+  const plusOther = withQuantity(minus, right, 2)
+  assert.equal(plusOther[0], minus[0])
+  const remaining = withQuantity(plusOther, left, 0)
+  assert.deepEqual(remaining, [{ ...right, quantity: 2 }])
+  assert.deepEqual(withQuantity(remaining, left, 1, true), [
+    ...remaining,
+    { ...left, quantity: 1 },
+  ])
+  assert.throws(() => withQuantity(remaining, left, 3), /STALE_CART/)
+  assert.throws(
+    () => withQuantity(initial, { ...left, restaurant_id: 'R007' }, 2),
+    /STALE_CART/,
+  )
+  for (const n of [-1, 1.5, 100, NaN])
+    assert.throws(() => withQuantity(initial, left, n), /QUANTITY_LIMIT/)
+})
+
+test('budget dialog uses both lines exactly once and a single delivery charge', () => {
+  const a = { id: 'D0005', restaurant_id: 'R001', price: 286, quantity: 1 }
+  const b = { id: 'D0001', restaurant_id: 'R001', price: 343, quantity: 1 }
+  const profile = { budget: 1200 },
+    limits = { cap: 69999 }
+  assert.equal(budgetDecision([a, b], profile, limits), null)
+  const items = withQuantity([a, b], a, 2)
+  const bill = budgetDecision(items, profile, limits)
+  assert.deepEqual(
+    [bill.subtotal, bill.tax, bill.delivery, bill.total],
+    [91500, 4575, 2000, 98075],
+  )
+  assert.equal(bill.hard, false)
+  assert.equal(
+    budgetDecision(withQuantity(items, b, 2), profile, limits).hard,
+    true,
+  )
+})
+
 test('late status replies cannot undo delivery, cancellation or another order', () => {
   const recent = { order_id: 'A', status: 'PREPARING', remaining_minutes: 12 }
   assert.equal(orderStatus(recent, { ...recent, status: 'ACCEPTED' }), recent)
@@ -474,6 +532,10 @@ test('old tab cannot add, preview, clear filters or change search after profile 
       { version, restaurant_id: 'R120', dish_id: 'D2991', quantity: 1 },
     ],
     ['preview_order', { version }],
+    [
+      'quantity',
+      { version, restaurant_id: 'R120', dish_id: 'D2991', quantity: 2 },
+    ],
     ['clearSearch', { version }],
     ['turn', { version, text: 'spicy food under ₹250' }],
   ]) {

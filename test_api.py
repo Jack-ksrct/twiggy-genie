@@ -111,6 +111,134 @@ class GuardrailTests(unittest.TestCase):
     def state(self):
         return client.get("/api/me", headers=self.a).json()
 
+    def add_dish(self, key, quantity=1):
+        response = client.post(
+            "/api/cart",
+            headers=self.a,
+            json=dict(self.line, dish_id=key, quantity=quantity),
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    def adjust(self, cart, key, quantity, expected=200, **options):
+        edit = dict(self.line, dish_id=key, quantity=quantity, version=cart["version"])
+        response = client.patch("/api/cart", headers=self.a, json=edit | options)
+        self.assertEqual(response.status_code, expected, response.text)
+        return response.json()
+
+    def assert_cart(self, cart, pairs):
+        self.assertEqual([(i["id"], i["quantity"]) for i in cart["items"]], pairs)
+        subtotal = sum(api.dishes[k]["price"] * q * 100 for k, q in pairs)
+        self.assertEqual(cart["subtotal_paise"], subtotal)
+        self.assertEqual(cart["tax_paise"], subtotal // 20)
+        self.assertEqual(cart["delivery_paise"], 2000 if pairs else 0)
+        self.assertEqual(
+            cart["total_paise"], subtotal + subtotal // 20 + (2000 if pairs else 0)
+        )
+        self.assertEqual(self.state()["cart"], cart)
+
+    def test_two_dishes_increment_decrement_review_remove_and_readd(self):
+        self.a = login(budget=5000)
+        # Deliberately add opposite to the order of the JSONB keys.
+        self.add_dish("D0005", 2)
+        cart = self.add_dish("D0001")
+        self.assert_cart(cart, [("D0005", 2), ("D0001", 1)])
+        for key, q, left, right in [
+            ("D0005", 3, 3, 1),
+            ("D0005", 4, 4, 1),
+            ("D0001", 2, 4, 2),
+            ("D0005", 3, 3, 2),
+            ("D0001", 1, 3, 1),
+        ]:
+            cart = self.adjust(cart, key, q)
+            self.assert_cart(cart, [("D0005", left), ("D0001", right)])
+        cart = self.add_dish("D0005")
+        self.assert_cart(cart, [("D0005", 4), ("D0001", 1)])
+        quote = client.post("/api/preview", headers=self.a).json()
+        self.assertEqual(quote["receipt"], cart)
+        cart = self.adjust(cart, "D0005", 0)
+        self.assert_cart(cart, [("D0001", 1)])
+        self.assertEqual(
+            client.post(
+                "/api/approve",
+                headers=self.a,
+                json={"confirmation_id": quote["confirmation_id"]},
+            ).status_code,
+            409,
+        )
+        cart = self.add_dish("D0005")
+        self.assert_cart(cart, [("D0001", 1), ("D0005", 1)])
+        cart = self.adjust(cart, "D0001", 0)
+        self.assert_cart(self.adjust(cart, "D0005", 0), [])
+
+    def test_similarly_named_items_use_ids_and_invalid_edits_are_atomic(self):
+        self.a = login(budget=50000)
+        self.add_dish("D0004")
+        first = self.add_dish("D0003")
+        self.assertEqual(first["items"][0]["name"], first["items"][1]["name"])
+        cart = self.adjust(first, "D0004", 99)
+        self.assert_cart(cart, [("D0004", 99), ("D0003", 1)])
+        self.adjust(first, "D0003", 3, 409)
+        self.adjust(cart, "D0003", 0, 422, restaurant_id="R007")
+        self.adjust(cart, "D0001", 2, 409)
+        self.adjust(cart, "D0003", 0, 422, items=[])
+        for invalid in [-1, 100, 1.5, True, "3"]:
+            self.adjust(cart, "D0003", invalid, 422)
+        self.assert_cart(cart, [("D0004", 99), ("D0003", 1)])
+        self.assertEqual(
+            client.patch(
+                "/api/cart",
+                headers=self.b,
+                json=dict(self.line, dish_id="D0003", version=0),
+            ).status_code,
+            409,
+        )
+
+    def test_two_item_budget_consent_and_checkout_preserve_exact_quantities(self):
+        self.a = login(budget=1200)
+        client.put(
+            "/api/limits", headers=self.a, json={"cap": 69999}
+        ).raise_for_status()
+        self.add_dish("D0005")
+        original = self.add_dish("D0001")
+        self.assertEqual(original["total_paise"], 68045)
+        self.adjust(original, "D0005", 2, 409)
+        self.adjust(original, "D0005", 2, 409, approved_total_paise=98074)
+        self.assertEqual(self.state()["cart"], original)
+        cart = self.adjust(original, "D0005", 2, approved_total_paise=98075)
+        self.assert_cart(cart, [("D0005", 2), ("D0001", 1)])
+        self.adjust(cart, "D0001", 2, 409)
+        quote = client.post("/api/preview", headers=self.a).json()
+        approval = {"confirmation_id": quote["confirmation_id"]}
+        client.post("/api/approve", headers=self.a, json=approval).raise_for_status()
+        receipt = client.post("/api/orders", headers=self.a, json=approval).json()[
+            "receipt"
+        ]
+        self.assertEqual(receipt, cart)
+        self.assertEqual(self.state()["cart"]["items"], [])
+
+    def test_saved_cart_can_be_reduced_after_lowering_the_maximum(self):
+        self.a = login(budget=3000)
+        self.add_dish("D0005", 2)
+        first = self.add_dish("D0001")
+        second = self.switch(first["version"])
+        profile = dict(second["profile"], budget=700)
+        changed = client.put(
+            "/api/profile",
+            headers=self.a,
+            json={"version": second["cart"]["version"], "profile": profile},
+        ).json()
+        restored = self.switch(changed["cart"]["version"], "R001", None)
+        cart = restored["cart"]
+        self.assert_cart(cart, [("D0005", 2), ("D0001", 1)])
+        self.assertIn("BUDGET_EXCEEDED", cart["conflicts"])
+        self.assertEqual(client.post("/api/preview", headers=self.a).status_code, 409)
+        self.adjust(cart, "D0001", 2, 409)
+        reduced = self.adjust(cart, "D0005", 1)
+        self.assert_cart(reduced, [("D0005", 1), ("D0001", 1)])
+        self.assertFalse(reduced["conflicts"])
+        self.assertEqual(self.state()["drafts"][0]["items"], second["cart"]["items"])
+
     def test_reject_stale_search_and_decline_without_discarding_a_new_bill(self):
         old_version = self.state()["cart"]["version"]
         old = self.quote()
