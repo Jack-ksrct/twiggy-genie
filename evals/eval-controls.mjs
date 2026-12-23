@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
-import { connect, rest } from './app/api/genie/client.mjs'
-import { invoke, runTurn } from './app/api/genie/planner.mjs'
-import { line } from './app/agent.mjs'
+import { connect, rest } from '../frontend/app/api/genie/client.mjs'
+import { invoke, runTurn } from '../frontend/app/api/genie/planner.mjs'
+import { line } from '../frontend/app/agent.mjs'
 import { restrictions } from './verify-conflict.mjs'
 
 const account = (auth) => rest('/api/me', 'GET', undefined, auth)

@@ -6,7 +6,7 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from test_api import api, client, login
+from .test_api import api, client, login
 
 
 class SessionControls(unittest.TestCase):

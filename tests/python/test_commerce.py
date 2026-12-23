@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from test_api import IST, api, client, login
+from .test_api import IST, api, client, login
 
 
 class CommerceTests(unittest.TestCase):

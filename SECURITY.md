@@ -33,18 +33,18 @@ The [latest Linux run](https://github.com/Jack-ksrct/twiggy-genie/actions/runs/5
 
 | Check | Evidence | Result |
 |---|---|---|
-| Python unit and PostgreSQL integration | test_api.py, test_commerce.py, test_security.py, test_chats.py | 60 passed |
-| Gateway, browser policy, hours, language and account-specific ranking | frontend/security.test.mjs | 38 passed on Linux |
-| Delayed startup | runtime/startup.test.mjs | The old gateway returned 502. The updated gateway returned 200 for the home page and forwarded the concurrent POST exactly once. |
-| Saved conversations | Browser and frontend/web-smoke.mjs | Two guest conversations survived refresh, New chat and an app restart. Search found an older message. Opt-in at signup retained both. Logout hid them and signing back in restored the most recent conversation. The gateway check covered retry, opt-out and deletion. |
-| Multi-turn ordering | frontend/flow-check.mjs | Passed with Qwen and real MCP calls locally and on Linux. Replayed cart changes, stale previews and a superseded quote were rejected. |
-| Web session and chat | frontend/web-smoke.mjs | Signup, logout, login, Qwen, Hinglish, streaming, profile changes, restaurant search, saved selections, Non-veg filtering, restaurant-specific budget approval and reset passed locally |
-| MCP client | frontend/smoke.mjs | Eight tools discovered, cross-account checkout denied, duplicate retry returned the same receipt, cancellation passed |
+| Python unit and PostgreSQL integration | tests/python/test_api.py, tests/python/test_commerce.py, tests/python/test_security.py, tests/python/test_chats.py | 60 passed |
+| Gateway, browser policy, hours, language and account-specific ranking | tests/node/security.test.mjs | 38 passed on Linux |
+| Delayed startup | tests/node/startup.test.mjs | The old gateway returned 502. The updated gateway returned 200 for the home page and forwarded the concurrent POST exactly once. |
+| Saved conversations | Browser and tests/node/web-smoke.mjs | Two guest conversations survived refresh, New chat and an app restart. Search found an older message. Opt-in at signup retained both. Logout hid them and signing back in restored the most recent conversation. The gateway check covered retry, opt-out and deletion. |
+| Multi-turn ordering | evals/flow-check.mjs | Passed with Qwen and real MCP calls locally and on Linux. Replayed cart changes, stale previews and a superseded quote were rejected. |
+| Web session and chat | tests/node/web-smoke.mjs | Signup, logout, login, Qwen, Hinglish, streaming, profile changes, restaurant search, saved selections, Non-veg filtering, restaurant-specific budget approval and reset passed locally |
+| MCP client | tests/node/mcp-smoke.mjs | Eight tools discovered, cross-account checkout denied, duplicate retry returned the same receipt, cancellation passed |
 | Advisory checks | npm audit on frontend, runtime/deps and runtime/linux lockfiles | Zero reported findings |
 | Python package checks | pip check and pip-audit 2.10.1 | No broken requirements. No known advisories in the 39 pinned dependencies or installed Windows environment after the installer upgrade. |
-| Functional evaluation | [Structured report](eval-results.json) | 33 of 40 original tasks passed, 7 catalog conflicts verified, 0 detected constraint violations |
-| Alternative checkout | frontend/eval-controls.mjs | 7 of 7 follow-ups blocked before consent and completed after simulated approval |
-| Additional controls | frontend/eval-controls.mjs | R007 injection ignored and ₹2,180.90 bill required two approvals |
+| Functional evaluation | [Structured report](reports/eval-results.json) | 33 of 40 original tasks passed, 7 catalog conflicts verified, 0 detected constraint violations |
+| Alternative checkout | evals/eval-controls.mjs | 7 of 7 follow-ups blocked before consent and completed after simulated approval |
+| Additional controls | evals/eval-controls.mjs | R007 injection ignored and ₹2,180.90 bill required two approvals |
 | Linux amd64 | [GitHub Actions run](https://github.com/Jack-ksrct/twiggy-genie/actions/runs/51331307068) | Passed non-root startup, PostgreSQL 17, Qwen, all 92 tests, MCP and the evaluation suite on one CPU under a 2 GiB memory limit. The web check verified guest import, search, re-login, duplicate saves and deletion. The 19:00 IST check verified the Chennai searches at both price limits, two-item cart edits, repeat additions, review and removal. Memory at the final sample was 1.526 GiB. |
 
 ## Ordering regression checks
@@ -82,8 +82,8 @@ Start the production build using the [README](README.md). Keep the app on loopba
 
 ```powershell
 & .venv/Scripts/python.exe -m unittest
-node --test frontend/security.test.mjs
-node frontend/web-smoke.mjs
+node --test tests/node/security.test.mjs
+node tests/node/web-smoke.mjs
 ./evaluate.ps1
 & .venv/Scripts/python.exe -m pip check
 npm.cmd --prefix frontend audit --package-lock-only
@@ -139,9 +139,9 @@ $oldWeb, $oldApi = $env:WEB_ORIGIN, $env:TWIGGY_API
 try {
     $env:WEB_ORIGIN = $origin
     $env:TWIGGY_API = $origin
-    node frontend/web-smoke.mjs
+    node tests/node/web-smoke.mjs
     if ($LASTEXITCODE) { throw 'Web check failed' }
-    node frontend/smoke.mjs
+    node tests/node/mcp-smoke.mjs
     if ($LASTEXITCODE) { throw 'MCP check failed' }
 } finally {
     $env:WEB_ORIGIN = $oldWeb

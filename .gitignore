@@ -1,4 +1,6 @@
 .venv/
+.ruff_cache/
+.vercel/
 __pycache__/
 *.zip
 *.sqlite*
@@ -9,7 +11,9 @@ runtime/private/
 runtime/*.gguf
 *.log
 *.local
-data/
+/data/*
+!/data/README.md
+/reports/latest.json
 runtime/package.json
 *.part
 *.pyc

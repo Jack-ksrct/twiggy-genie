@@ -19,11 +19,11 @@ try {
         } catch { Start-Sleep -Milliseconds 500 }
     }
     if (!$check -or $api.HasExited) { throw "Evaluation API failed to start" }
-    node frontend/smoke.mjs
+    node tests/node/mcp-smoke.mjs
     if ($LASTEXITCODE) { throw 'MCP smoke failed' }
-    node frontend/flow-check.mjs
+    node evals/flow-check.mjs
     if ($LASTEXITCODE) { throw 'Multi-turn regression failed' }
-    node frontend/eval.mjs
+    node evals/eval.mjs
     if ($LASTEXITCODE) { throw 'Eval execution failed' }
 } finally {
     if ($api -and !$api.HasExited) { $api.Kill($true) }

@@ -58,11 +58,11 @@ The browser and planner share `frontend/app/language.mjs` for Hinglish and Tangl
 
 ## Operating the deployment
 
-On first access, the gateway shares a readiness check across concurrent requests. It checks the local FastAPI listener after database initialization and renders the local Next.js home page before forwarding storefront traffic. MCP traffic only waits for the API. The probes stop after 30 seconds and return a temporary 503 with a retry delay if startup fails. Only internal read probes retry. The gateway forwards a checkout once. The Linux workflow runs `runtime/startup.test.mjs` in an isolated container with delayed upstream servers.
+On first access, the gateway shares a readiness check across concurrent requests. It checks the local FastAPI listener after database initialization and renders the local Next.js home page before forwarding storefront traffic. MCP traffic only waits for the API. The probes stop after 30 seconds and return a temporary 503 with a retry delay if startup fails. Only internal read probes retry. The gateway forwards a checkout once. The Linux workflow runs `tests/node/startup.test.mjs` in an isolated container with delayed upstream servers.
 
 Build the Dockerfile on Linux x86-64. Point DATABASE_URL at a dedicated PostgreSQL database with permission to create tables and indexes. Follow the provider's TLS requirements. The process starts the web app, model, FastAPI and gateway. Put HTTPS in front of the gateway and expose only PORT (default 8080). Configure secrets in the host. The image enables Secure cookies. Hosted startup requires COOKIE_SECURE=1 and PUBLIC_ORIGIN set to the exact HTTPS origin. The upstream proxy must preserve that host. Local HTTP defaults to loopback hostnames. Use a service with sufficient memory for the 1.1 GB weights, inference buffers, Node and Python processes. On Windows the local launcher uses a private cluster and creates distinct app, test and evaluation databases.
 
-For hosted verification set TWIGGY_API to the HTTPS origin and run node frontend/smoke.mjs. Set WEB_ORIGIN for the web smoke test. Both create synthetic data and the MCP test needs at least one open restaurant. Keep accepted test results separate from production telemetry. No live payment or delivery integrations exist.
+For hosted verification set TWIGGY_API to the HTTPS origin and run node tests/node/mcp-smoke.mjs. Set WEB_ORIGIN for the web smoke test. Both create synthetic data and the MCP test needs at least one open restaurant. Keep accepted test results separate from production telemetry. No live payment or delivery integrations exist.
 
 ## Boundaries
 

@@ -1,8 +1,8 @@
 // Real Qwen and MCP, isolated database, fixed 19:00 restaurant clock.
 import assert from 'node:assert/strict'
-import { runTurn, invoke, refreshDish } from './app/api/genie/planner.mjs'
-import { rest, connect } from './app/api/genie/client.mjs'
-import { line } from './app/agent.mjs'
+import { runTurn, invoke, refreshDish } from '../frontend/app/api/genie/planner.mjs'
+import { rest, connect } from '../frontend/app/api/genie/client.mjs'
+import { line } from '../frontend/app/agent.mjs'
 
 if (process.env.TWIGGY_API !== 'http://127.0.0.1:8011')
   throw Error('Use only the isolated evaluation API')

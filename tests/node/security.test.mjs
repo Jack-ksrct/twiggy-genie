@@ -15,10 +15,10 @@ import {
   openSession,
   parse,
   rank,
-} from './app/agent.mjs'
-import { runTurn } from './app/api/genie/planner.mjs'
-import { normalizeRequest } from './app/language.mjs'
-import { preferences } from './app/api/genie/preferences.mjs'
+} from '../../frontend/app/agent.mjs'
+import { runTurn } from '../../frontend/app/api/genie/planner.mjs'
+import { normalizeRequest } from '../../frontend/app/language.mjs'
+import { preferences } from '../../frontend/app/api/genie/preferences.mjs'
 import {
   historicalMessages,
   transcriptEntry,
@@ -26,7 +26,7 @@ import {
   retireMenu,
   savedDishes,
   rememberThread,
-} from './app/chat-history.mjs'
+} from '../../frontend/app/chat-history.mjs'
 
 test('restaurant cards use IST and handle both sides of midnight and closing', () => {
   const at = (hours, t) =>
@@ -322,7 +322,7 @@ test('mixed allergy requests stop before model or account access', async () => {
 
 test('hosted gateway rejects missing or insecure public origin at startup', () => {
   const gateway = fileURLToPath(
-    new URL('../runtime/gateway.mjs', import.meta.url),
+    new URL('../../runtime/gateway.mjs', import.meta.url),
   )
   for (const [secure, origin] of [
     ['1', ''],

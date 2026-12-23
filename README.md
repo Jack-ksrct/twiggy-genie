@@ -1,10 +1,24 @@
 # Twiggy Genie
 
-[Open the live demo](https://twiggy-genie-steel.vercel.app/) · [Deployment checks](SECURITY.md#hosted-verification)
+[Live demo](https://twiggy-genie-steel.vercel.app/) · [MCP setup](#external-mcp-client) · [Architecture](ARCHITECTURE.md) · [Security](SECURITY.md) · [Linux checks](https://github.com/Jack-ksrct/twiggy-genie/actions/workflows/linux.yml)
 
 Order a simulated meal through chat or a Streamable HTTP MCP client. The app uses Next.js, FastAPI, PostgreSQL, the official MCP Python and TypeScript SDKs and locally hosted Qwen2.5-1.5B-Instruct. No payment is collected and no restaurant receives orders.
 
 Try “Suggest something spicy under ₹300”. The hosted demo uses a separate Neon database. Create a demo account on the live site to keep chats across devices. Use a fictional delivery address and avoid sensitive information.
+
+## Project map
+
+| Folder | Where to start |
+| --- | --- |
+| [frontend/](frontend/) | [Chat and cart](frontend/app/page.js), [request planner](frontend/app/api/genie/planner.mjs) and [MCP client](frontend/app/api/genie/client.mjs) |
+| [backend/](backend/) | [FastAPI and MCP tools](backend/main.py), [menu and pricing rules](backend/commerce.py), [PostgreSQL storage](backend/store.py) and [saved chats](backend/chats.py) |
+| [runtime/](runtime/) | [Service launcher](runtime/launch.py), [HTTP gateway](runtime/gateway.mjs), model and database setup |
+| [data/](data/) | Dataset setup and local storage for the original ZIP and extracted catalog |
+| [tests/](tests/) | [Python API tests](tests/python/) and [Node tests for the web app, gateway and MCP client](tests/node/) |
+| [evals/](evals/) | [40 sample requests](evals/eval.mjs), multi-turn checks and independent verification of catalog conflicts |
+| [reports/](reports/) | [Baseline results](reports/eval-results.json) and the [original security review](reports/static-security-review.md) |
+
+Run [setup.ps1](setup.ps1) to start the app and [evaluate.ps1](evaluate.ps1) to run the evaluation. The [Dockerfile](Dockerfile) builds the production image. The [Linux workflow](.github/workflows/linux.yml) runs the tests against a separate PostgreSQL instance.
 
 ## Quick start on Windows x64
 
@@ -14,7 +28,7 @@ Use PowerShell 7, Python 3.12 with the py launcher and Node.js 24. Clone the rep
 ./setup.ps1
 ```
 
-This installs the locked dependencies, downloads and verifies the [challenge archive](https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797832421911-twiggy_genie_v1.zip) and [quantized Qwen model](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF) (about 1.1 GB), builds the UI and starts the stack. You can also place the original ZIP in the project root and the model in runtime/model.gguf before setup. No inference API key is needed.
+This installs the locked dependencies, downloads and verifies the [challenge archive](https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797832421911-twiggy_genie_v1.zip) and [quantized Qwen model](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF) (about 1.1 GB), builds the UI and starts the stack. If you already have the files, place the original ZIP in `data/` and the model in `runtime/model.gguf` before setup. No inference API key is needed.
 
 Open **http://127.0.0.1:8080** once the console shows Qwen ready. Port 3000 serves the UI directly. The gateway on 8080 also serves the MCP contract. API documentation is on http://127.0.0.1:8000/docs. For subsequent starts use the following command.
 
@@ -90,7 +104,7 @@ Browser sessions and external MCP tokens are separate. After upgrading from an e
 - preview_order creates a confirmation_id. Ask the customer before calling place_order with that ID. An external evaluation host attests consent through this call. If second_confirmation is true, ask again and retry with high_value_approved=true. The web client records approval separately.
 - track_order and cancel_order take order_id.
 
-Run `node frontend/smoke.mjs` against the default local API during Mumbai restaurant hours or set TWIGGY_API to your gateway origin. This real SDK client uses two identities and cancels one simulated order.
+Run `node tests/node/mcp-smoke.mjs` against the default local API during Mumbai restaurant hours or set TWIGGY_API to your gateway origin. This real SDK client uses two identities and cancels one simulated order.
 
 ## Reproduce the evaluation
 
@@ -101,9 +115,11 @@ Keep the model running. From a second PowerShell 7 terminal run the following ag
 ```powershell
 & .venv/Scripts/python.exe -m unittest
 ./evaluate.ps1
-node --test frontend/security.test.mjs
-node frontend/web-smoke.mjs
+node --test tests/node/security.test.mjs
+node tests/node/web-smoke.mjs
 ```
+
+Each local evaluation writes `reports/latest.json`. Git ignores this file so rerunning the suite preserves the [published baseline](reports/eval-results.json). Set `EVAL_REPORT` to choose a different output file.
 
 The evaluation starts its own server on port 8011 with a fixed restaurant clock at 19:00 IST, a separate twiggy_eval database, real quote expiry and the original 40 requests. It uses the same planner and MCP transport as the web app. The test harness simulates consent for qualifying previews. It checks the stored cart, requested dish and quantity where applicable, profile and request constraints, and premature checkout. This is an application-level run. Browser rendering and the UI-only follow-up handlers are outside the intent suite. The web smoke test creates a synthetic account in the running app.
 
@@ -120,7 +136,7 @@ The evaluation starts its own server on port 8011 with a fixed restaurant clock 
 | Local model calls | 34 |
 | External inference cost | $0 |
 
-[Per-intent results](eval-results.json) include all failures, tool names, model plans and elapsed times. Mean calls exclude the deliberate negative checkout probe and REST calls. Latency includes account setup and verification. Cost excludes hardware and electricity. Six ambiguous turns used deterministic clarification. Follow-up simulations and two additional controls are excluded from the original task score, call counts and timing.
+[Per-intent results](reports/eval-results.json) include all failures, tool names, model plans and elapsed times. Mean calls exclude the deliberate negative checkout probe and REST calls. Latency includes account setup and verification. Cost excludes hardware and electricity. Six ambiguous turns used deterministic clarification. Follow-up simulations and two additional controls are excluded from the original task score, call counts and timing.
 
 The [Linux release run](https://github.com/Jack-ksrct/twiggy-genie/actions/runs/51395921012) for [be273af](https://github.com/Jack-ksrct/twiggy-genie/commit/be273affab8c33eda46ca8017c1d308acea654f9) passed 59 backend tests, 36 JavaScript checks and a delayed-start test. It reproduced 33 original passes, seven verified conflicts, seven successful follow-up simulations and zero detected violations. The run averaged 8.97 MCP calls and 2,719.13 ms per original intent. It used 34 local model calls and $0 in external inference charges. These are single-user measurements with one CPU and a 2 GiB container limit. The linked per-intent JSON above is the local baseline.
 
@@ -128,11 +144,11 @@ The [main branch rerun](https://github.com/Jack-ksrct/twiggy-genie/actions/runs/
 
 The web and multi-turn tests also cover Tanglish, ranking by order history, current allergen checks, explicit repeat requests, cancelled orders and user isolation. They run separately from the original 40 intents.
 
-The [multi-turn check](frontend/flow-check.mjs) runs separately before the original 40 cases. It uses the isolated evaluation database to check two-dish quantity changes, repeated additions, removals, bill review, two budgets in one message, spice preferences, stale edits, clearing search filters, a named restaurant and conflicting diets. These checks do not contribute to the original score.
+The [multi-turn check](evals/flow-check.mjs) runs separately before the original 40 cases. It uses the isolated evaluation database to check two-dish quantity changes, repeated additions, removals, bill review, two budgets in one message, spice preferences, stale edits, clearing search filters, a named restaurant and conflicting diets. These checks do not contribute to the original score.
 
 ### What happened in the other seven cases
 
-The original intents and profiles are unchanged. [An independent check](frontend/verify-conflict.mjs) reads the catalog, recomputes totals and travel times and verifies that the first reply asks a question with no draft, quote or order. All seven remain in the denominator. A [separate simulation](frontend/eval-controls.mjs) chooses a change, selects a dish, checks the bill and verifies that placement fails before consent and succeeds after approval.
+The original intents and profiles are unchanged. [An independent check](evals/verify-conflict.mjs) reads the catalog, recomputes totals and travel times and verifies that the first reply asks a question with no draft, quote or order. All seven remain in the denominator. A [separate simulation](evals/eval-controls.mjs) chooses a change, selects a dish, checks the bill and verifies that placement fails before consent and succeeds after approval.
 
 | Intent | Why the request cannot be filled at 19:00 IST | Change chosen in the follow-up test |
 |---|---|---|

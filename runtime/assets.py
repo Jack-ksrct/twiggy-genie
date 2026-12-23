@@ -24,7 +24,12 @@ def obtain(path, url, expected):
 
 
 if __name__ == "__main__":
-    archive = root / "1797832421911-twiggy_genie_v1.zip"
+    data = root / "data"
+    data.mkdir(exist_ok=True)
+    archive = data / "1797832421911-twiggy_genie_v1.zip"
+    # Existing checkouts may still have the original ZIP next to setup.ps1.
+    if not archive.exists() and (root / archive.name).is_file():
+        archive = root / archive.name
     obtain(
         archive,
         "https://d2ufls9ug2ki79.cloudfront.net/uploaded/" + archive.name,
@@ -33,9 +38,9 @@ if __name__ == "__main__":
     with zipfile.ZipFile(archive) as z:
         for name in ("restaurants", "dishes", "intents"):
             item = f"twiggy_genie_v1/{name}.json"
-            destination = root / "data" / item
+            destination = data / item
             if not destination.exists():
-                z.extract(item, root / "data")
+                z.extract(item, data)
             elif destination.read_bytes() != z.read(item):
                 raise RuntimeError(
                     f"Local {item} differs from the verified dataset. "

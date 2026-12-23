@@ -1,4 +1,4 @@
-import { connect, rest } from './app/api/genie/client.mjs'
+import { connect, rest } from '../../frontend/app/api/genie/client.mjs'
 import assert from 'node:assert/strict'
 const login = async () =>
   'Bearer ' +

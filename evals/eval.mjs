@@ -1,7 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { performance } from 'node:perf_hooks'
-import { runTurn, invoke } from './app/api/genie/planner.mjs'
-import { rest, connect } from './app/api/genie/client.mjs'
+import { runTurn, invoke } from '../frontend/app/api/genie/planner.mjs'
+import { rest, connect } from '../frontend/app/api/genie/client.mjs'
 import { verifyConflict, restrictions, minutes } from './verify-conflict.mjs'
 import { checkControls, tryFollowUp } from './eval-controls.mjs'
 if (process.env.TWIGGY_API !== 'http://127.0.0.1:8011')
@@ -186,7 +186,7 @@ const summary = {
 }
 console.log(summary)
 await writeFile(
-  process.env.EVAL_REPORT ?? new URL('../eval-results.json', import.meta.url),
+  process.env.EVAL_REPORT ?? new URL('../reports/latest.json', import.meta.url),
   JSON.stringify({ summary, results, recoveries, controls }, null, 2) + '\n',
 )
 if (

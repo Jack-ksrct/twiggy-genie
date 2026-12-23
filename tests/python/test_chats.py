@@ -3,7 +3,7 @@
 import unittest
 from uuid import uuid4
 
-from test_api import client, login
+from .test_api import client, login
 
 
 def token(response):

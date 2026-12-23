@@ -17,7 +17,7 @@ test(
     const origin = 'http://127.0.0.1:18080'
     const processGateway = spawn(
       process.execPath,
-      [fileURLToPath(new URL('./gateway.mjs', import.meta.url))],
+      [fileURLToPath(new URL('../../runtime/gateway.mjs', import.meta.url))],
       {
         env: {
           ...process.env,
