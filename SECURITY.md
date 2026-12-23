@@ -1,8 +1,8 @@
 # Pre-deployment review
 
-**22 December 2026 · Local production build and Linux container · Simulated orders only**
+**22–23 December 2026 · Local production build and Linux container · Simulated orders only**
 
-**Ready for a controlled demo deployment.** The [verified revision](https://github.com/Jack-ksrct/twiggy-genie/commit/69d2be673210a89b45114e56409a73f99502ad25) passed the Linux checks. No unauthorized checkout or cross-account order access occurred in the tested paths. Public release still needs the host checks below, including the public URL and traffic controls. Use synthetic data for demonstrations. No public service was deployed.
+**Ready for a controlled demo deployment.** The [verified revision](https://github.com/Jack-ksrct/twiggy-genie/commit/99978379f2a4acf9b16299b1c16323b93287e8a1) passed the Linux checks. No unauthorized checkout or cross-account order access occurred in the tested paths. Public release still needs the host checks below, including the public URL and traffic controls. Use synthetic data for demonstrations. No public service was deployed.
 
 ## Findings and changes
 
@@ -29,8 +29,9 @@ Reload open tabs after upgrading. Sessions that predate the separation of web an
 
 | Check | Evidence | Result |
 |---|---|---|
-| Python unit and PostgreSQL integration | test_api.py, test_commerce.py, test_security.py | 41 passed |
-| Gateway, browser policy and input handling | frontend/security.test.mjs | 19 passed |
+| Python unit and PostgreSQL integration | test_api.py, test_commerce.py, test_security.py | 46 passed |
+| Gateway, browser policy and input handling | frontend/security.test.mjs | 26 passed |
+| Multi-turn ordering | frontend/flow-check.mjs | Passed with Qwen and real MCP calls locally and on Linux. Replayed cart changes, stale previews and a superseded quote were rejected. |
 | Web session and chat | frontend/web-smoke.mjs | Signup, logout, login, Qwen, Hinglish, streaming, profile changes, restaurant search, saved selections, Non-veg filtering, restaurant-specific budget approval and reset passed locally |
 | MCP client | frontend/smoke.mjs | Eight tools discovered, cross-account checkout denied, duplicate retry returned the same receipt, cancellation passed |
 | Advisory checks | npm audit on frontend, runtime/deps and runtime/linux lockfiles | Zero reported findings |
@@ -38,7 +39,18 @@ Reload open tabs after upgrading. Sessions that predate the separation of web an
 | Functional evaluation | [Structured report](eval-results.json) | 33 of 40 original tasks passed, 7 catalog conflicts verified, 0 detected constraint violations |
 | Alternative checkout | frontend/eval-controls.mjs | 7 of 7 follow-ups blocked before consent and completed after simulated approval |
 | Additional controls | frontend/eval-controls.mjs | R007 injection ignored and ₹2,180.90 bill required two approvals |
-| Linux amd64 | [GitHub Actions run](https://github.com/Jack-ksrct/twiggy-genie/actions/runs/51123445602) | Passed non-root startup, pip 26.3.1, PostgreSQL 17, Qwen, all 60 tests, restaurant switching, Non-veg and budget approval, MCP and the evaluation suite on one CPU under a 2 GiB memory limit. Memory at the final sample was 1.426 GiB. |
+| Linux amd64 | [GitHub Actions run](https://github.com/Jack-ksrct/twiggy-genie/actions/runs/51129452139) | Passed non-root startup, pip 26.3.1, PostgreSQL 17, Qwen, all 72 tests, Non-veg and budget approval, MCP and the evaluation suite on one CPU under a 2 GiB memory limit. Memory at the final sample was 1.076 GiB. |
+
+## Ordering regression checks
+
+| Scenario | Verified outcome |
+|---|---|
+| One message contains a ₹5,000 budget and an “under ₹300” search | The lower suggestion ceiling applies. The profile maximum stays ₹5,000. Delivery time is parsed separately. |
+| A shopper searches for mild meals after adding spicy chicken | The earlier chicken still reaches bill review. Clearing search filters keeps both restaurant selections and retains dietary exclusions. |
+| An egg fried rice search is followed by a search under ₹10 | The UI withdraws the old suggestions. “Add the first one” asks for clarification and leaves the cart empty. |
+| Two tabs change one cart | An older cart version cannot add items, replace limits, clear filters or request a new preview. Declining an earlier web preview leaves the newer one intact. |
+| Two simulated checkouts from different restaurants | The browser displayed Masala House 60 at ₹262.55 and Urban Point 120 at ₹213.20. Cancelling the first left the second active. Both were cancelled by the end of the check. Repeating a cancellation returns the same cancelled state. |
+| Phone layout with no kitchens open | At 375 × 740, the ₹300 suggestion limit, 30-minute deadline, spice level and clear button stayed visible. Clearing filters retained the ₹5,000 profile maximum. Opening the empty cart showed a disabled review button. |
 
 Backend coverage includes password and session storage, logout and expiry, login throttling, ownership checks, malformed input, dietary exclusions, menu injection, spending and ETA boundaries, closed restaurants, stale previews, extra approval above ₹2,000, duplicate checkout, rollback after a simulated database error, and worker recovery. Tests use synthetic accounts.
 
