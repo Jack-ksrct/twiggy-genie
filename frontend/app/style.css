@@ -548,8 +548,13 @@ article > div {
   border-top: 1px solid var(--line);
 }
 .later > strong {
+  flex: none;
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
   color: var(--leaf);
+}
+.later > div {
+  min-width: 0;
 }
 .dish,
 article .bill,
