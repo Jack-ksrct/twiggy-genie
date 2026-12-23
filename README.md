@@ -1,6 +1,10 @@
 # Twiggy Genie
 
+[Open the live demo](https://twiggy-genie-steel.vercel.app/) · [Deployment checks](SECURITY.md#hosted-verification)
+
 Order a simulated meal through chat or a Streamable HTTP MCP client. The app uses Next.js, FastAPI, PostgreSQL, the official MCP Python and TypeScript SDKs and locally hosted Qwen2.5-1.5B-Instruct. No payment is collected and no restaurant receives orders.
+
+Try “Suggest something spicy under ₹300”. The hosted demo uses a separate Neon database. Create a demo account on the live site to keep chats across devices. Use a fictional delivery address and avoid sensitive information.
 
 ## Quick start on Windows x64
 
@@ -60,7 +64,7 @@ Earlier recommendations and bills are text snapshots. Opening a chat keeps the c
 Create a fresh simulation-only identity. The four-field example works without coordinates. Add lat and lng together to override the city centre.
 
 ```powershell
-$base = 'http://127.0.0.1:8080'
+$base = 'https://twiggy-genie-steel.vercel.app' # For local testing use http://127.0.0.1:8080
 $body = '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
 $session = Invoke-RestMethod -Method Post -Uri "$base/api/eval/token" -ContentType application/json -Body $body
 ```
@@ -106,7 +110,7 @@ The evaluation starts its own server on port 8011 with a fixed restaurant clock 
 
 [Per-intent results](eval-results.json) include all failures, tool names, model plans and elapsed times. Mean calls exclude the deliberate negative checkout probe and REST calls. Latency includes account setup and verification. Cost excludes hardware and electricity. Six ambiguous turns used deterministic clarification. Follow-up simulations and two additional controls are excluded from the original task score, call counts and timing.
 
-The [Linux container run](https://github.com/Jack-ksrct/twiggy-genie/actions/runs/51251543248) for `0b9684a` passed all 59 backend tests and 33 gateway, session and input checks. It reproduced the 33 original passes, seven verified conflicts, seven simulated follow-up checkouts and zero detected violations. With Qwen on one CPU and a 2 GiB memory limit, mean latency was 8,377.83 ms per original intent. This is a single-user test.
+The [Linux container run](https://github.com/Jack-ksrct/twiggy-genie/actions/runs/51331307068) for `bfb6823` passed all 59 backend tests and 33 gateway, session and input checks. It reproduced the 33 original passes, seven verified conflicts, seven simulated follow-up checkouts and zero detected violations. With Qwen on one CPU and a 2 GiB memory limit, mean latency was 1,949.40 ms per original intent. This is a single-user test.
 
 The [multi-turn check](frontend/flow-check.mjs) runs separately before the original 40 cases. It uses the isolated evaluation database to check two-dish quantity changes, repeated additions, removals, bill review, two budgets in one message, spice preferences, stale edits, clearing search filters, a named restaurant and conflicting diets. These checks do not contribute to the original score.
 
@@ -133,4 +137,4 @@ Read the [local test results and remaining release checks](SECURITY.md) before d
 
 [Architecture and deployment notes](ARCHITECTURE.md) cover the gateway, database, model and limitations. The Dockerfile targets a Linux x86-64 service with external PostgreSQL. The public endpoint must serve both /api/eval/token and /mcp on the same origin. Use the smoke client against the hosted origin before submission.
 
-For [Vercel Container Runtime](https://vercel.com/docs/functions/runtimes/container) (beta), import the repository root, select **Container**, set `PORT=8080` in project settings and provide a dedicated managed PostgreSQL connection string as `DATABASE_URL`. Set `PUBLIC_ORIGIN` to the final HTTPS origin and keep `COOKIE_SECURE=1`. Allow for model loading after idle shutdown. The [Linux workflow](.github/workflows/linux.yml) runs the image with temporary PostgreSQL, one CPU and 2 GiB memory. Hosted cold starts, HTTPS and external MCP access still need a live deployment check.
+For [Vercel Container Runtime](https://vercel.com/docs/functions/runtimes/container) (beta), import the repository root, select **Container**, set `PORT=8080` in project settings and provide a dedicated managed PostgreSQL connection string as a sensitive `DATABASE_URL` variable. Set `PUBLIC_ORIGIN` to the final HTTPS origin and keep `COOKIE_SECURE=1`. The live demo uses Neon PostgreSQL 17. The [Linux workflow](.github/workflows/linux.yml) runs the image with temporary PostgreSQL, one CPU and 2 GiB memory. The container loads Qwen when it starts and queues incoming model requests during startup. The first chat after an idle period may take longer.

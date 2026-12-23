@@ -1,8 +1,8 @@
-# Pre-deployment review
+# Deployment review
 
-**22–23 December 2026 · Local production build and Linux container · Simulated orders only**
+**22–23 December 2026 · Local build, Linux container and hosted demo · Simulated orders only**
 
-**Local and Linux checks passed.** The [verified revision](https://github.com/Jack-ksrct/twiggy-genie/commit/0b9684a153a1a8ef3b577642890f6f851ece556b) passed the account, chat and checkout tests. Public release still requires a managed PostgreSQL connection and the hosted checks below. Use synthetic data for demonstrations. No public service was deployed during this review.
+The [deployed revision](https://github.com/Jack-ksrct/twiggy-genie/commit/bfb6823ba0fb50f5a73b0b1f9577f6158a49a3cd) passed the Linux checks and the [live demo](https://twiggy-genie-steel.vercel.app/) passed the hosted checks below. Use synthetic data for demonstrations.
 
 ## Findings and changes
 
@@ -42,7 +42,7 @@ Reload open tabs after upgrading. Sessions that predate the separation of web an
 | Functional evaluation | [Structured report](eval-results.json) | 33 of 40 original tasks passed, 7 catalog conflicts verified, 0 detected constraint violations |
 | Alternative checkout | frontend/eval-controls.mjs | 7 of 7 follow-ups blocked before consent and completed after simulated approval |
 | Additional controls | frontend/eval-controls.mjs | R007 injection ignored and ₹2,180.90 bill required two approvals |
-| Linux amd64 | [GitHub Actions run](https://github.com/Jack-ksrct/twiggy-genie/actions/runs/51251543248) | Passed non-root startup, PostgreSQL 17, Qwen, all 92 tests, MCP and the evaluation suite on one CPU under a 2 GiB memory limit. The web check verified guest import, search, re-login, duplicate saves and deletion. The 19:00 IST check verified the Chennai searches at both price limits, two-item cart edits, repeat additions, review and removal. Memory at the final sample was 1.093 GiB. |
+| Linux amd64 | [GitHub Actions run](https://github.com/Jack-ksrct/twiggy-genie/actions/runs/51331307068) | Passed non-root startup, PostgreSQL 17, Qwen, all 92 tests, MCP and the evaluation suite on one CPU under a 2 GiB memory limit. The web check verified guest import, search, re-login, duplicate saves and deletion. The 19:00 IST check verified the Chennai searches at both price limits, two-item cart edits, repeat additions, review and removal. Memory at the final sample was 1.526 GiB. |
 
 ## Ordering regression checks
 
@@ -97,7 +97,7 @@ pip-audit --path .venv/Lib/site-packages
 
 For each release, review advisories and update the image digests, checkout commit and installer hash as needed. For a Python version change, refresh hashes from the official PyPI release files for Windows x64 and Linux x86-64, then verify clean installations on both platforms. Keep the dataset and model checks independent of the package locks.
 
-## Remaining release work
+## Operational limits and follow-up
 
 - The Linux runtime checks cover startup, non-root execution, PostgreSQL, the native model and application behavior. Base image packages have not had a separate vulnerability scan.
 - The Windows permission change protects current files. It cannot establish who previously read them. If the machine was shared with untrusted users, rotate the local credentials. Provision separate credentials for hosting.
@@ -107,7 +107,15 @@ For each release, review advisories and update the image digests, checkout commi
 - An external evaluation assistant attests that its user consented. The web interface records a separate approval. Neither path processes real payments.
 - The seven requests that need changes are detailed in the README. The allergy checks only cover available labels and known ingredient clues. They cannot establish that a meal is safe for a real allergy.
 
-### First hosted verification
+## Hosted verification
+
+The production deployment uses Vercel Container Runtime and a dedicated Neon PostgreSQL 17 database. The homepage responded over HTTPS with a content security policy, HSTS and private, no-store caching. A temporary session retained its conversation across the deployment. The browser displayed four recommendations below ₹300 and restored the conversation and prices on refresh.
+
+The first deployment exceeded the 20-second model deadline. In the revised container Qwen uses one CPU thread, loads weights at startup and cancels abandoned requests. Two live searches returned Qwen recommendations in 7.37 and 7.29 seconds end to end. These are individual observations. They do not measure sustained traffic or worst-case response time.
+
+The hosted checks covered sign-up and sign-in, guest history transfer, secure cookies, search, restaurant switching, Non-veg filters, budget approval, independent cart quantities, simulated confirmation and cancellation. The public MCP client discovered all eight tools and completed its simulated order flow. The 40 challenge intents use the fixed-clock Linux test environment.
+
+### Repeat the hosted checks
 
 Use a dedicated test database and a stable HTTPS origin for the demo. Run these checks after deploying the container, before sharing the endpoint. They create synthetic accounts and simulated orders. The two restaurants used in the switching test are open from 10:00 to 23:00 IST.
 
@@ -130,6 +138,6 @@ try {
 
 In a browser, check sign-in, menu streaming, preference changes, restaurant switching and the final bill. Confirm that the browser accepts the secure session cookie and rejects further account actions after logout. Repeat the first chat turn after an idle period to measure model startup. Keep the endpoint private until the host has appropriate traffic limits and monitoring.
 
-This defensive review used a local app and a disposable GitHub Actions environment. It did not include an independent penetration test, third-party service testing, destructive traffic or an audit of a hosted environment. Passing checks and an empty advisory report do not establish that every security risk is resolved.
+This defensive review used a local app, a disposable GitHub Actions environment and functional checks against the hosted demo. It did not include an independent penetration test, third-party service testing, destructive traffic or a full infrastructure audit. Passing checks and an empty advisory report do not establish that every security risk is resolved.
 
 The browser and gateway review used [OWASP session guidance](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html), [OWASP request origin guidance](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html) and the [MCP transport specification](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports). The remaining hosting controls follow [OWASP guidance on resource consumption](https://owasp.org/API-Security/editions/2023/en/0xa4-unrestricted-resource-consumption/).
