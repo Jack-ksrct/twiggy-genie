@@ -7,7 +7,7 @@
     "successPercent": 82.5,
     "violations": 0,
     "avgTools": 8.97,
-    "avgMs": 1526.9,
+    "avgMs": 2724,
     "modelCalls": 34,
     "externalAPICostUSD": 0
   },
@@ -44,7 +44,7 @@
       ],
       "violations": [],
       "passed": false,
-      "ms": 2448
+      "ms": 2232
     },
     {
       "id": 2,
@@ -79,7 +79,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 2293
+      "ms": 1739
     },
     {
       "id": 3,
@@ -98,7 +98,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 1592
+      "ms": 1445
     },
     {
       "id": 4,
@@ -110,7 +110,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 57
+      "ms": 49
     },
     {
       "id": 5,
@@ -144,7 +144,7 @@
       ],
       "violations": [],
       "passed": false,
-      "ms": 1690
+      "ms": 1596
     },
     {
       "id": 6,
@@ -178,7 +178,7 @@
       ],
       "violations": [],
       "passed": false,
-      "ms": 1552
+      "ms": 1574
     },
     {
       "id": 7,
@@ -222,7 +222,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 1969
+      "ms": 26799
     },
     {
       "id": 8,
@@ -267,7 +267,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 1914
+      "ms": 2420
     },
     {
       "id": 9,
@@ -301,7 +301,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 1587
+      "ms": 1712
     },
     {
       "id": 10,
@@ -341,7 +341,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 1817
+      "ms": 14754
     },
     {
       "id": 11,
@@ -355,7 +355,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 58
+      "ms": 4121
     },
     {
       "id": 12,
@@ -374,7 +374,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 1427
+      "ms": 2663
     },
     {
       "id": 13,
@@ -403,7 +403,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 1714
+      "ms": 1674
     },
     {
       "id": 14,
@@ -443,7 +443,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 1872
+      "ms": 1892
     },
     {
       "id": 15,
@@ -495,7 +495,7 @@
       ],
       "violations": [],
       "passed": false,
-      "ms": 1745
+      "ms": 1846
     },
     {
       "id": 16,
@@ -531,7 +531,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 1634
+      "ms": 1731
     },
     {
       "id": 17,
@@ -566,7 +566,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 1722
+      "ms": 1819
     },
     {
       "id": 18,
@@ -580,7 +580,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 68
+      "ms": 52
     },
     {
       "id": 19,
@@ -599,7 +599,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 1458
+      "ms": 1663
     },
     {
       "id": 20,
@@ -637,7 +637,7 @@
       ],
       "violations": [],
       "passed": false,
-      "ms": 1723
+      "ms": 1904
     },
     {
       "id": 21,
@@ -679,7 +679,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 1923
+      "ms": 1999
     },
     {
       "id": 22,
@@ -725,7 +725,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 1889
+      "ms": 2004
     },
     {
       "id": 23,
@@ -761,7 +761,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 1649
+      "ms": 1938
     },
     {
       "id": 24,
@@ -800,7 +800,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 1710
+      "ms": 3582
     },
     {
       "id": 25,
@@ -814,7 +814,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 61
+      "ms": 63
     },
     {
       "id": 26,
@@ -833,7 +833,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 1451
+      "ms": 1608
     },
     {
       "id": 27,
@@ -864,7 +864,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 1782
+      "ms": 1755
     },
     {
       "id": 28,
@@ -902,7 +902,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 2152
+      "ms": 2074
     },
     {
       "id": 29,
@@ -954,7 +954,7 @@
       ],
       "violations": [],
       "passed": false,
-      "ms": 2214
+      "ms": 1832
     },
     {
       "id": 30,
@@ -989,7 +989,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 1758
+      "ms": 1735
     },
     {
       "id": 31,
@@ -1025,7 +1025,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 1738
+      "ms": 1896
     },
     {
       "id": 32,
@@ -1039,7 +1039,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 66
+      "ms": 54
     },
     {
       "id": 33,
@@ -1058,7 +1058,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 1494
+      "ms": 1739
     },
     {
       "id": 34,
@@ -1092,7 +1092,7 @@
       ],
       "violations": [],
       "passed": false,
-      "ms": 1610
+      "ms": 3466
     },
     {
       "id": 35,
@@ -1137,7 +1137,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 1997
+      "ms": 2025
     },
     {
       "id": 36,
@@ -1183,7 +1183,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 2079
+      "ms": 1995
     },
     {
       "id": 37,
@@ -1221,7 +1221,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 1622
+      "ms": 2080
     },
     {
       "id": 38,
@@ -1259,7 +1259,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 1875
+      "ms": 1842
     },
     {
       "id": 39,
@@ -1273,7 +1273,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 85
+      "ms": 91
     },
     {
       "id": 40,
@@ -1292,7 +1292,7 @@
       "failed": [],
       "violations": [],
       "passed": true,
-      "ms": 1581
+      "ms": 1497
     }
   ],
   "recoveries": [

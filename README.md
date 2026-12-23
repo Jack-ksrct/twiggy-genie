@@ -47,7 +47,11 @@ The catalog follows real IST hours. The supplied restaurants operate from 10:00 
 
 ### Saved conversations
 
-Sign in before chatting. Twiggy saves new messages to your account and shows conversations by most recent activity. Refreshing the same tab reopens the conversation. On another device or after signing back in, choose a conversation from **Genie chat**. Guest transcripts stay in memory and disappear on reload or sign-in. The app cannot recover messages from before this feature was added.
+Open **Genie chat** and search for a message, dish or restaurant. **More chats** and **Load earlier messages** show older pages. Refreshing the same tab restores your selection, including an empty **New chat**. Signing back in or opening a fresh tab restores the most recently active conversation. Signed-in history stays in PostgreSQL until you delete it.
+
+Guest chats survive refresh and **New chat** for the current session (up to 12 hours). Before signing in or creating an account, select **Keep this session’s guest chats in my account** to keep all of them. Leave this unchecked on a shared device if the chats belong to someone else. Only conversations transfer. The account keeps its own preferences, cart and orders.
+
+History belongs to the database used by this installation. Reuse that database across releases and configure backups. A new hosted database starts empty. Recovery is unavailable for messages that were never saved, including guest chats lost before this feature was added.
 
 Earlier recommendations and bills are text snapshots. Opening a chat keeps the current cart, meal preferences and filters. Search again for live menu options and review the current bill to confirm an order. To remove a conversation, select the trash icon and confirm **Delete chat**. This keeps your orders and cart. Avoid putting sensitive information in messages.
 
@@ -89,20 +93,20 @@ The evaluation starts its own server on port 8011 with a fixed restaurant clock 
 
 | Local run | Result |
 |---|---:|
-| Backend tests | 56/56 |
-| Gateway, session and input checks | 31/31 |
+| Backend tests | 59/59 |
+| Gateway, session and input checks | 33/33 |
 | Original task success | 33/40 (82.5%) |
 | Remaining requests with catalog conflicts verified separately | 7/7 |
 | Simulated checkouts after explicit changes | 7/7 |
 | Detected constraint violations | 0 |
 | Mean MCP calls per intent | 8.97 |
-| Mean latency | 1,526.90 ms |
+| Mean latency | 2,724 ms |
 | Local model calls | 34 |
 | External inference cost | $0 |
 
 [Per-intent results](eval-results.json) include all failures, tool names, model plans and elapsed times. Mean calls exclude the deliberate negative checkout probe and REST calls. Latency includes account setup and verification. Cost excludes hardware and electricity. Six ambiguous turns used deterministic clarification. Follow-up simulations and two additional controls are excluded from the original task score, call counts and timing.
 
-The [Linux container run](https://github.com/Jack-ksrct/twiggy-genie/actions/runs/51248832382) for `9e18aff` passed all 56 backend tests and 31 gateway, session and input checks. It reproduced the 33 original passes, seven verified conflicts, seven simulated follow-up checkouts and zero detected violations. With Qwen on one CPU and a 2 GiB memory limit, mean latency was 5,900.07 ms per original intent. This is a single-user test.
+The [Linux container run](https://github.com/Jack-ksrct/twiggy-genie/actions/runs/51251543248) for `0b9684a` passed all 59 backend tests and 33 gateway, session and input checks. It reproduced the 33 original passes, seven verified conflicts, seven simulated follow-up checkouts and zero detected violations. With Qwen on one CPU and a 2 GiB memory limit, mean latency was 8,377.83 ms per original intent. This is a single-user test.
 
 The [multi-turn check](frontend/flow-check.mjs) runs separately before the original 40 cases. It uses the isolated evaluation database to check two-dish quantity changes, repeated additions, removals, bill review, two budgets in one message, spice preferences, stale edits, clearing search filters, a named restaurant and conflicting diets. These checks do not contribute to the original score.
 
