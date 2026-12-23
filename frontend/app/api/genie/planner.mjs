@@ -19,7 +19,8 @@ async function interpret(text) {
   const response = await fetch('http://127.0.0.1:8012/plan', {
     method: 'POST',
     body: JSON.stringify({ text }),
-    signal: AbortSignal.timeout(20000),
+    // Include cold model startup and keep headroom for menu calls before the gateway deadline.
+    signal: AbortSignal.timeout(process.env.CPU_ONLY ? 45000 : 20000),
   })
   if (!response.ok) throw Error('MODEL_UNAVAILABLE')
   const result = await response.json()
@@ -312,8 +313,7 @@ export async function runTurn(auth, text, emit = () => {}, version) {
     }
     const rows = []
     for (const { restaurant: r, dishes } of upcoming?.menus ?? []) {
-      if (matchesRestaurant(r))
-        rows.push(...dishes.map((d) => ({ ...d, r })))
+      if (matchesRestaurant(r)) rows.push(...dishes.map((d) => ({ ...d, r })))
     }
     for (let i = 0; i < active.length; i += 4) {
       const batch = await Promise.all(
