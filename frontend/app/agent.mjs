@@ -119,12 +119,36 @@ export function withQuantity(items, dish, quantity, adding = false) {
   return items.map((item, i) => (i === index ? { ...item, quantity } : item))
 }
 
+// A tap on a saved menu can add only the exact, freshly validated offer.
+export function matchingOffer(picks, offer) {
+  if (!offer.previousPrice || picks?.length !== 1) return null
+  const [d] = picks
+  return (!offer.id || offer.id === d.id) &&
+    d.name === offer.name &&
+    d.r.name === offer.restaurant &&
+    d.servings === offer.servings &&
+    money(d.total_paise) === offer.previousPrice
+    ? d
+    : null
+}
+
+export function deliveryGroups(cart) {
+  if (!cart.items.length) return []
+  if (!cart.deliveries)
+    return [{ ...cart, restaurant_id: cart.items[0].restaurant_id }]
+  return cart.deliveries.map((group) => ({
+    ...group,
+    items: cart.items.filter((d) => d.restaurant_id === group.restaurant_id),
+  }))
+}
+
 // Preview the proposed bill in integer paise. The server reprices it on save.
 export function budgetDecision(items, profile, filters) {
   if (!items.length) return null
   const subtotal = items.reduce((s, d) => s + d.price * d.quantity * 100, 0)
+  const restaurants = new Set(items.map((d) => d.restaurant_id))
   const tax = Math.floor(subtotal / 20),
-    delivery = 2000
+    delivery = restaurants.size * 2000
   const total = subtotal + tax + delivery
   const maximum =
     profile.budget == null
@@ -135,7 +159,7 @@ export function budgetDecision(items, profile, filters) {
     !hard &&
     (filters.cap == null ||
       total <= filters.cap ||
-      filters.profile_budget_for?.includes(items[0].restaurant_id))
+      [...restaurants].every((id) => filters.profile_budget_for?.includes(id)))
   )
     return null
   return { subtotal, tax, delivery, total, hard, maximum, cap: filters.cap }

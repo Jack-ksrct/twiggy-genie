@@ -535,39 +535,6 @@ article > div {
   overflow-wrap: anywhere;
   margin: 5px 0 8px;
 }
-.upcoming {
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  overflow: hidden;
-  margin-top: 12px;
-}
-.opening {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--leaf);
-  background: #f0f5ed;
-  padding: 9px 14px;
-}
-.later {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 10px;
-  padding: 11px 14px;
-  border-top: 1px solid var(--line);
-}
-.later > strong {
-  flex: none;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-  color: var(--leaf);
-}
-.later > div {
-  min-width: 0;
-}
 .dish,
 article .bill,
 .tracking {
@@ -611,54 +578,113 @@ article .bill,
 .item .row {
   margin-top: 12px;
 }
-.kitchen,
-.drafts {
-  padding: 16px 22px;
-  overflow-wrap: anywhere;
+
+.combined {
+  text-align: center;
+  font-weight: 600;
+  font-size: 14px;
+  padding: 10px;
+  color: var(--accent);
+  background: var(--soft);
 }
 .kitchen {
+  padding: 13px 22px;
+  overflow-wrap: anywhere;
   background: #eef5eb;
   color: var(--leaf);
   font-weight: 650;
 }
-.drafts {
-  background: #fbf7ef;
-  margin-top: 12px;
-}
 .kitchen small,
-.drafts small {
-  display: block;
+.deliveryName small {
   font-weight: 400;
-  margin-top: 4px;
+  margin-top: 3px;
   color: var(--muted);
 }
-.drafts h3 {
-  margin: 0;
-  font-size: 16px;
+.deliveryName {
+  margin: 12px 0 6px;
+  color: var(--leaf);
 }
-.saved {
-  border-top: 1px solid var(--line);
-  padding-top: 13px;
-  margin-top: 12px;
-  font-size: 14px;
+.bottom {
+  min-width: 0;
 }
-.saved .row {
-  margin-top: 8px;
+.quickRail,
+.quickRail > div {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.quickRail {
+  margin-bottom: 11px;
+}
+.quickRail > div {
+  overflow-x: auto;
+  scrollbar-width: thin;
+  padding-block: 2px;
+}
+.quickRail button,
+.quickGrid button {
+  display: flex;
   gap: 6px;
-  font-size: 13px;
-  flex-wrap: wrap;
+  align-items: center;
+  font-weight: 550;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  padding: 9px 12px;
+  font-size: 14px;
+  border-radius: 22px;
+  min-height: 40px;
 }
-.saved button {
-  min-width: 32px;
-  min-height: 36px;
+.quickRail button {
+  white-space: nowrap;
+  flex: none;
 }
-.saved .switch {
+.quickRail > button {
+  background: var(--leaf);
+  color: white;
+  border-color: var(--leaf);
+}
+.quickRail > div svg,
+.quickGrid svg {
   color: var(--accent);
+  flex: none;
+}
+.quickRail > div button:hover,
+.quickGrid button:hover {
   background: var(--soft);
-  padding: 7px 12px;
-  border-radius: 10px;
-  margin-left: auto;
-  font-weight: 600;
+}
+.quickGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 15px 0;
+}
+.quickGrid button {
+  border-radius: 12px;
+  justify-content: flex-start;
+  text-align: left;
+  overflow-wrap: anywhere;
+  padding: 11px 9px;
+}
+.wrap.budgetOptions {
+  gap: 5px;
+  margin-top: 6px;
+}
+.wrap.budgetOptions button {
+  font-size: 13px;
+  padding: 7px 9px;
+}
+@media (max-width: 520px) {
+  .quickRail button {
+    font-size: 13px;
+    min-height: 38px;
+    padding: 8px 10px;
+  }
+  .quickRail {
+    margin-bottom: 8px;
+  }
+  .dish button {
+    white-space: normal;
+  }
 }
 .cartWarning {
   padding: 0 22px;

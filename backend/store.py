@@ -267,7 +267,18 @@ def transaction(token, audience="web"):
                 return {key: items[key] for key in keys}
 
             cart = ordered(cart)
-            drafts = {key: ordered(items) for key, items in drafts.items()}
+            # Preserve restaurant order too. JSONB would otherwise reorder groups
+            # between an edit and a reload of the same combined bill.
+            drafts = {
+                key: ordered(items)
+                for key, items in sorted(
+                    drafts.items(),
+                    key=lambda pair: min(
+                        (positions.get(k, len(line_order)) for k in pair[1]),
+                        default=len(line_order),
+                    ),
+                )
+            }
         s = Session(
             db, owner, email, Profile(**profile), limits, cart, version, quote, drafts
         )

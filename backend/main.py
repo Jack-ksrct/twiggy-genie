@@ -129,6 +129,7 @@ def me(s=web_session):
         "email": s.email,
         "limits": s.limits,
         "cart": snapshot(s, s.cart),
+        **({"basket": basket_snapshot(s)} if s.drafts else {}),
         "drafts": [snapshot(s, draft) for draft in s.drafts.values()],
         "orders": orders,
     }
@@ -340,6 +341,7 @@ class Line(Input):
 class CartEdit(Revision):
     items: list[Line]
     approved_total_paise: int | None = Field(default=None, gt=0)
+    grouped: bool = False
 
 
 def forget_budget_choice(s, restaurant_id):
@@ -383,6 +385,64 @@ def snapshot(s, cart):
     )
 
 
+def basket_items(s):
+    return {
+        key: qty for cart in [s.cart, *s.drafts.values()] for key, qty in cart.items()
+    }
+
+
+def split_kitchens(items):
+    groups = {}
+    for key, qty in items.items():
+        groups.setdefault(dishes[key]["restaurant_id"], {})[key] = qty
+    return groups
+
+
+def basket_snapshot(s, groups=None):
+    """Price each pickup independently, then enforce the limits on the whole bill."""
+    if groups is None:
+        groups = split_kitchens(basket_items(s))
+    if len(groups) <= 1:
+        return snapshot(s, next(iter(groups.values()), {}))
+    bills = [snapshot(s, group) for group in groups.values()]
+    totals = {
+        k: sum(b[k] for b in bills)
+        for k in ("subtotal_paise", "tax_paise", "delivery_paise", "total_paise")
+    }
+    total = totals["total_paise"]
+    conflicts = {reason for b in bills for reason in b["conflicts"]}
+    maximum = s.base.budget
+    if (maximum and total > maximum * 100 - int(s.base.exclusive)) or (
+        total > s.limits.get("cap", float("inf"))
+        and not set(groups).issubset(s.limits.get("profile_budget_for", []))
+    ):
+        conflicts.add("BUDGET_EXCEEDED")
+    times = [b["estimated_minutes"] for b in bills]
+    return {
+        **bills[0],
+        **totals,
+        "items": [d for b in bills for d in b["items"]],
+        "restaurant_name": f"{len(bills)} restaurants",
+        "estimated_minutes": None if None in times else max(times),
+        "conflicts": sorted(conflicts),
+        "deliveries": [
+            dict(
+                restaurant_id=b["items"][0]["restaurant_id"],
+                **{
+                    k: b[k]
+                    for k in (
+                        "restaurant_name",
+                        "estimated_minutes",
+                        "delivery_paise",
+                        "total_paise",
+                    )
+                },
+            )
+            for b in bills
+        ],
+    }
+
+
 @app.get("/api/cart")
 def view_cart(s=web_session):
     with lock:
@@ -393,14 +453,16 @@ def view_cart(s=web_session):
 def replace_cart(lines: list[Line] | CartEdit, s=web_session):
     with lock:
         approved = None
+        grouped = False
         if isinstance(lines, CartEdit):
             lines.check(s)
             approved = lines.approved_total_paise
+            grouped = lines.grouped
             lines = lines.items
         cart = {}
-        if len({line.restaurant_id for line in lines}) > 1:
+        if not grouped and len({line.restaurant_id for line in lines}) > 1:
             raise HTTPException(409, "ONE_RESTAURANT_ONLY")
-        if lines and lines[0].restaurant_id in s.drafts:
+        if not grouped and lines and lines[0].restaurant_id in s.drafts:
             raise HTTPException(409, "SWITCH_REQUIRED")
         for line in lines:
             d = dishes.get(line.dish_id)
@@ -411,6 +473,10 @@ def replace_cart(lines: list[Line] | CartEdit, s=web_session):
             ):
                 raise HTTPException(422, "INVALID_LINE")
             cart[line.dish_id] = line.quantity
+        original = basket_items(s) if grouped else s.cart
+        groups = split_kitchens(cart)
+        for removed in split_kitchens(original).keys() - groups.keys():
+            forget_budget_choice(s, removed)
         if approved is not None:
             # Only lift the chat cap after the customer accepts this exact total.
             # The profile, diet, availability, ETA and checkout checks still apply.
@@ -419,27 +485,28 @@ def replace_cart(lines: list[Line] | CartEdit, s=web_session):
                 or not s.base.budget
                 or approved > s.base.budget * 100 - int(s.base.exclusive)
                 or approved <= s.limits.get("cap", float("inf"))
-                or bill(cart, s.profile)["total_paise"] != approved
+                or basket_snapshot(s, groups)["total_paise"] != approved
             ):
                 raise HTTPException(409, "BILL_CHANGED")
             choices = set(s.limits.get("profile_budget_for", []))
-            choices.add(lines[0].restaurant_id)
+            choices.update(groups)
             s.limits["profile_budget_for"] = sorted(choices)
-        if s.cart:
-            original = dishes[next(iter(s.cart))]["restaurant_id"]
-            if not cart or original != lines[0].restaurant_id:
-                forget_budget_choice(s, original)
-        result = snapshot(s, cart)
+        result = basket_snapshot(s, groups)
         # Allow removals even when another line still conflicts with new limits.
         reducing = (
-            all(q <= s.cart.get(k, 0) for k, q in cart.items()) and cart != s.cart
+            all(q <= original.get(k, 0) for k, q in cart.items()) and cart != original
         )
         if result["conflicts"] and not reducing:
             raise HTTPException(
                 409, {"reasons": result["conflicts"], "version": s.version}
             )
         s.quote = None
-        s.cart = cart
+        if grouped:
+            # Reuse the existing per-restaurant storage within the owner transaction.
+            s.cart = groups.pop(next(iter(groups))) if groups else {}
+            s.drafts = groups
+        else:
+            s.cart = cart
         s.version += 1
         return dict(result, version=s.version)
 
@@ -449,17 +516,18 @@ class QuantityEdit(Revision):
     dish_id: str
     quantity: int = Field(ge=0, le=99)
     approved_total_paise: int | None = Field(default=None, gt=0)
+    grouped: bool = False
 
 
 def set_quantity(s, edit: QuantityEdit, *, allow_new=False):
     """Change only the named line in the locked account and reprice the bill."""
     edit.check(s)
     key = edit.dish_id
-    if not allow_new and key not in s.cart:
+    candidate = basket_items(s) if edit.grouped else s.cart.copy()
+    if not allow_new and key not in candidate:
         raise HTTPException(409, "STALE_CART")
     if key not in dishes or dishes[key]["restaurant_id"] != edit.restaurant_id:
         raise HTTPException(422, "INVALID_LINE")
-    candidate = s.cart.copy()
     if edit.quantity:
         candidate[key] = edit.quantity
     else:
@@ -467,6 +535,7 @@ def set_quantity(s, edit: QuantityEdit, *, allow_new=False):
     return replace_cart(
         CartEdit(
             version=edit.version,
+            grouped=edit.grouped,
             approved_total_paise=edit.approved_total_paise,
             items=[
                 Line(restaurant_id=dishes[k]["restaurant_id"], dish_id=k, quantity=q)
@@ -484,15 +553,17 @@ def change_quantity(edit: QuantityEdit, s=web_session):
 
 
 @app.post("/api/cart")
-def add_to_cart(line: Line, s=web_session):
+def add_to_cart(line: Line, s=web_session, grouped: bool = False):
     with lock:
-        quantity = line.quantity + s.cart.get(line.dish_id, 0)
+        current = basket_items(s) if grouped else s.cart
+        quantity = line.quantity + current.get(line.dish_id, 0)
         if quantity > 99:
             raise HTTPException(422, "QUANTITY_LIMIT")
         return set_quantity(
             s,
             QuantityEdit(
                 version=s.version,
+                grouped=grouped,
                 restaurant_id=line.restaurant_id,
                 dish_id=line.dish_id,
                 quantity=quantity,
@@ -553,9 +624,9 @@ def change_draft(body: DraftChange, s=web_session):
 
 
 @app.post("/api/preview")
-def preview_order(s=web_session):
+def preview_order(s=web_session, grouped: bool = False):
     with lock:
-        result = view_cart(s)
+        result = basket_snapshot(s) if grouped else view_cart(s)
         if not result["items"] or result["conflicts"]:
             raise HTTPException(409, result["conflicts"] or ["EMPTY_CART"])
         s.quote = {
@@ -563,6 +634,7 @@ def preview_order(s=web_session):
             "expires": time() + 180,
             "receipt": result,
             "web": True,
+            "grouped": grouped,
         }
         return s.quote
 
@@ -655,7 +727,8 @@ def verify(s, key):
     q = s.quote
     if not q or q["confirmation_id"] != key or time() >= q["expires"]:
         raise HTTPException(409, "PREVIEW_REQUIRED")
-    if snapshot(s, s.cart) != q["receipt"]:
+    current_bill = basket_snapshot(s) if q.get("grouped") else snapshot(s, s.cart)
+    if current_bill != q["receipt"]:
         raise HTTPException(409, "BILL_CHANGED")
     return q
 
@@ -771,29 +844,34 @@ def add(
     dish_id: str,
     quantity: StrictInt,
     version: StrictInt | None = None,
+    grouped: StrictBool = False,
 ) -> contracts.Bill:
-    """Add servings. Supply the last seen cart version to reject concurrent edits."""
+    """Add servings. Use grouped=true across tools to combine restaurant deliveries into one checkout."""
     if version is not None:
         Revision(version=version).check(ctx)
     return add_to_cart(
-        Line(restaurant_id=restaurant_id, dish_id=dish_id, quantity=quantity), ctx
+        Line(restaurant_id=restaurant_id, dish_id=dish_id, quantity=quantity),
+        ctx,
+        grouped,
     )
 
 
 @server.tool(name="view_cart")
 @authorized
-def cart(ctx: Context) -> contracts.Bill:
-    """Read the current itemized bill."""
-    return view_cart(ctx)
+def cart(ctx: Context, grouped: StrictBool = False) -> contracts.Bill:
+    """Read the active kitchen, or all deliveries together with grouped=true."""
+    return basket_snapshot(ctx) if grouped else view_cart(ctx)
 
 
 @server.tool(name="preview_order")
 @authorized
-def preview(ctx: Context, version: StrictInt | None = None) -> contracts.Quote:
-    """Issue a 180 second quote. Wait for explicit customer consent before placement."""
+def preview(
+    ctx: Context, version: StrictInt | None = None, grouped: StrictBool = False
+) -> contracts.Quote:
+    """Issue a 180 second quote. Use grouped=true for all deliveries. Wait for explicit consent."""
     if version is not None:
         Revision(version=version).check(ctx)
-    q = preview_order(ctx)
+    q = preview_order(ctx, grouped)
     q["web"] = ctx.request_web
     return q
 
@@ -834,7 +912,10 @@ def checkout(s, key, extra):
         (order_id, s.owner, key, Jsonb(q["receipt"]), instant, instant + 10),
     )
     store.event(db, order_id, None, "PLACED")
-    forget_budget_choice(s, q["receipt"]["items"][0]["restaurant_id"])
+    if q.get("grouped"):
+        s.drafts = {}
+    else:
+        forget_budget_choice(s, q["receipt"]["items"][0]["restaurant_id"])
     s.cart = {}
     if not s.drafts:
         s.limits = {}

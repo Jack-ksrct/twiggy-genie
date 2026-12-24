@@ -4,6 +4,8 @@ import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import {
   budgetDecision,
+  deliveryGroups,
+  matchingOffer,
   serviceHours,
   capLabel,
   foodQuery,
@@ -28,6 +30,65 @@ import {
   rememberThread,
 } from '../../frontend/app/chat-history.mjs'
 
+test('a saved dish can be added only on one exact refreshed offer', () => {
+  assert.equal(normalizeRequest('hyderabad biriyani'), 'hyderabadi biryani')
+  const saved = {
+    name: 'Chicken Biryani',
+    restaurant: 'Royal',
+    servings: 1,
+    previousPrice: '₹259.40',
+  }
+  const live = {
+    name: saved.name,
+    id: 'D1',
+    r: { name: saved.restaurant },
+    servings: 1,
+    total_paise: 25940,
+  }
+  assert.equal(matchingOffer([live], saved), live)
+  for (const picks of [
+    undefined,
+    [],
+    [live, live],
+    [{ ...live, total_paise: 25941 }],
+    [{ ...live, servings: 2 }],
+    [{ ...live, r: { name: 'Other' } }],
+  ]) {
+    assert.equal(matchingOffer(picks, saved), null)
+  }
+  assert.equal(matchingOffer([live], { ...saved, id: 'D2' }), null)
+  assert.equal(
+    matchingOffer([live], { ...saved, previousPrice: undefined }),
+    null,
+  )
+})
+test('combined basket charges each kitchen once and keeps per-dish quantities', () => {
+  const a = { id: 'A', restaurant_id: 'R1', price: 100, quantity: 1 }
+  const b = { id: 'B', restaurant_id: 'R2', price: 150, quantity: 1 }
+  const c = { id: 'C', restaurant_id: 'R1', price: 80, quantity: 1 }
+  const items = withQuantity([a, b, c], b, 2)
+  const deliveries = [{ restaurant_id: 'R1' }, { restaurant_id: 'R2' }]
+  const groups = deliveryGroups({ items, deliveries })
+  assert.deepEqual(
+    groups.map((g) => g.items.map((i) => [i.id, i.quantity])),
+    [
+      [
+        ['A', 1],
+        ['C', 1],
+      ],
+      [['B', 2]],
+    ],
+  )
+  const filters = { cap: 29999, profile_budget_for: ['R1'] }
+  const proposed = budgetDecision(items, { budget: 600 }, filters)
+  assert.deepEqual(
+    [proposed.delivery, proposed.total, proposed.hard],
+    [4000, 54400, false],
+  )
+  filters.profile_budget_for.push('R2')
+  assert.equal(budgetDecision(items, { budget: 600 }, filters), null)
+  assert.equal(budgetDecision(items, { budget: 500 }, filters).hard, true)
+})
 test('restaurant cards use IST and handle both sides of midnight and closing', () => {
   const at = (hours, t) =>
     serviceHours(hours, Date.parse('2026-12-23T' + t + ':00+05:30'))

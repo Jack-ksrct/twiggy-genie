@@ -149,7 +149,7 @@ try {
 }
 ```
 
-In a browser, check sign-in, menu streaming, preference changes, restaurant switching and the final bill. Confirm that the browser accepts the secure session cookie and rejects further account actions after logout. Repeat the first chat turn after an idle period to measure model startup. Keep the endpoint private until the host has appropriate traffic limits and monitoring.
+In a browser, check sign-in, menu streaming, preference changes, combined checkout, independent quantities and the final bill. Confirm that the browser accepts the secure session cookie and rejects further account actions after logout. Repeat the first chat turn after an idle period to measure model startup. Keep the endpoint private until the host has appropriate traffic limits and monitoring.
 
 This defensive review used a local app, a disposable GitHub Actions environment and functional checks against the hosted demo. It did not include an independent penetration test, third-party service testing, destructive traffic or a full infrastructure audit. Passing checks and an empty advisory report do not establish that every security risk is resolved.
 

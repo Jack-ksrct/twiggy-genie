@@ -56,8 +56,17 @@ class Restaurants(TypedDict):
     upcoming: NotRequired[Upcoming | None]
 
 
+class Delivery(TypedDict):
+    restaurant_id: str
+    restaurant_name: str
+    estimated_minutes: int | None
+    delivery_paise: int
+    total_paise: int
+
+
 class Bill(TypedDict):
     items: list[Dish]
+    deliveries: NotRequired[list[Delivery]]
     restaurant_name: NotRequired[str | None]
     version: int
     subtotal_paise: int
@@ -77,6 +86,7 @@ class Quote(TypedDict):
     expires: float
     receipt: Bill
     web: NotRequired[bool]
+    grouped: NotRequired[bool]
 
 
 class PlacementResult(TypedDict, total=False):

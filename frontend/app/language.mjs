@@ -50,6 +50,7 @@ export function normalizeRequest(text) {
     .replace(/\b(?:oru|onnu)\b/g, 'one')
     .replace(/\b(?:dosai|dhosai)\b/g, 'dosa')
     .replace(/\b(?:biriyani|briyani)\b/g, 'biryani')
+    .replace(/\bhyderabad biryani\b/g, 'hyderabadi biryani')
     .replace(ingredients, (_, word) => ingredientNames[word])
     .replace(
       /(\d+)\s*(?:min(?:ute)?s?|nimisham|nimidam|nimishath|nimidath)(?:thil|thula|ula|la|il|thu?k+kulla|uk+kulla|kull[aey]|[- ]?kulla)?\b/g,

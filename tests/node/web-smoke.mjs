@@ -300,3 +300,65 @@ if (minutes >= 1080 || minutes < 118) {
   )
 }
 await post('logout')
+
+if (minutes >= 600 && minutes < 1378) {
+  await post('guest', {
+    ...profile,
+    city: 'Bengaluru',
+    budget: 1500,
+    diet: 'all',
+    allergens: [],
+  })
+  const grouped = true
+  const first = {
+    restaurant_id: 'R001',
+    dish_id: 'D0001',
+    quantity: 1,
+    grouped,
+  }
+  const second = {
+    restaurant_id: 'R007',
+    dish_id: 'D0151',
+    quantity: 1,
+    grouped,
+  }
+  const cart = await post('add_to_cart', first)
+  const saved = await post('refreshDish', {
+    name: 'Rasmalai',
+    restaurant: 'Dosa Junction 7',
+    servings: 1,
+    version: cart.version,
+  })
+  assert.ok(saved.picks.some((d) => d.id === second.dish_id))
+  const both = await post('add_to_cart', second)
+  assert.equal(both.total_paise, 55555)
+  assert.equal(both.deliveries.length, 2)
+  assert.deepEqual((await post('me')).basket.items, both.items)
+  const edited = await post('quantity', {
+    ...second,
+    quantity: 2,
+    version: both.version,
+  })
+  assert.deepEqual(
+    edited.items.map((d) => d.quantity),
+    [1, 2],
+  )
+  const quote = await post('preview_order', { grouped })
+  assert.equal(quote.receipt.total_paise, 71095)
+  const order = await post('confirm', {
+    confirmation_id: quote.confirmation_id,
+  })
+  assert.equal(order.receipt.deliveries.length, 2)
+  const after = await post('me')
+  assert.deepEqual(after.cart.items, [])
+  assert.deepEqual(after.drafts, [])
+  assert.equal(after.orders.length, 1)
+  assert.equal(
+    (await post('cancel_order', { order_id: order.order_id })).status,
+    'CANCELLED',
+  )
+  await post('logout')
+  console.log(
+    'Saved dish refresh, combined checkout, quantities and cancellation passed',
+  )
+}

@@ -6,6 +6,8 @@ import {
   ArrowUp,
   ArrowUpRight,
   ShoppingBag,
+  LayoutGrid,
+  Soup,
   Plus,
   Minus,
   Flame,
@@ -41,6 +43,8 @@ import {
   mealPreferences,
   serviceHours,
   budgetDecision,
+  deliveryGroups,
+  matchingOffer,
   withQuantity,
   capLabel,
   money,
@@ -88,33 +92,44 @@ function SavedDetails({ details, hours, now, busy, onCheck }) {
   if (!meals.length) return <div className="savedDetails">{details}</div>
   return (
     <div className="savedMenu">
-      <small>
-        Saved prices · Check availability to see today’s price and add a dish.
-      </small>
-      {meals.map(({ name, restaurant, servings, previousPrice }, index) => (
-        <div className="dish savedDish" key={index}>
-          <div>
-            <strong>
-              {servings > 1 ? servings + ' × ' : ''}
-              {name}
-            </strong>
-            <small>
-              {restaurant} · Previously {previousPrice}
-            </small>
-            <KitchenHours schedule={hours?.[restaurant]} now={now} />
+      <small>Saved prices · We’ll check the menu before adding.</small>
+      {meals.map(({ name, restaurant, servings, previousPrice }, index) => {
+        const open = serviceHours(hours?.[restaurant], now)?.open
+        return (
+          <div className="dish savedDish" key={index}>
+            <div>
+              <strong>
+                {servings > 1 ? servings + ' × ' : ''}
+                {name}
+              </strong>
+              <small>
+                {restaurant} · Previously {previousPrice}
+              </small>
+              <KitchenHours schedule={hours?.[restaurant]} now={now} />
+            </div>
+            <button
+              type="button"
+              disabled={busy}
+              aria-label={
+                (open ? 'Check and add ' : 'Check availability for ') +
+                name +
+                ' from ' +
+                restaurant
+              }
+              onClick={() =>
+                onCheck({
+                  name,
+                  restaurant,
+                  servings,
+                  previousPrice: open ? previousPrice : undefined,
+                })
+              }
+            >
+              {open ? 'Check & add' : 'Check availability'}
+            </button>
           </div>
-          <button
-            type="button"
-            disabled={busy}
-            aria-label={
-              'Check availability for ' + name + ' from ' + restaurant
-            }
-            onClick={() => onCheck({ name, restaurant, servings })}
-          >
-            Check availability
-          </button>
-        </div>
-      ))}
+        )
+      })}
     </div>
   )
 }
@@ -165,9 +180,8 @@ function MealDialog({ title, close, children, className }) {
   )
 }
 
-function BudgetDialog({ decision, close, approve }) {
-  const { hard, cap, maximum, subtotal, tax, delivery, total, restaurant } =
-    decision
+function BudgetDialog({ decision, close, approve, edit }) {
+  const { hard, cap, maximum, subtotal, tax, delivery, total } = decision
   const title = hard
     ? 'Above your saved maximum'
     : 'Go over your search budget?'
@@ -189,8 +203,7 @@ function BudgetDialog({ decision, close, approve }) {
           ) : (
             <>
               You asked for meals <strong>{capLabel(cap)}</strong>. This change
-              would bring your order from <strong>{restaurant}</strong> to{' '}
-              <strong>{money(total)}</strong>.
+              would bring your entire cart to <strong>{money(total)}</strong>.
             </>
           )}
         </p>
@@ -210,9 +223,9 @@ function BudgetDialog({ decision, close, approve }) {
         </div>
         {!hard && (
           <p className="note">
-            Use your saved maximum of {money(maximum)} for this restaurant’s
-            order? Suggestions will stay {capLabel(cap)}. You’ll still review
-            the bill before ordering.
+            Use your saved maximum of {money(maximum)} for this cart?
+            Suggestions will stay {capLabel(cap)}. You’ll still review the bill
+            before ordering.
           </p>
         )}
         {!hard && (
@@ -220,7 +233,12 @@ function BudgetDialog({ decision, close, approve }) {
             Use {money(maximum)} for this order
           </button>
         )}
-        <button className={hard ? 'primary' : 'backToCart'} onClick={close}>
+        {hard && (
+          <button className="primary" onClick={edit}>
+            Edit preferences
+          </button>
+        )}
+        <button className="backToCart" onClick={close}>
           {hard ? 'Back to cart' : 'Keep my current limit'}
         </button>
       </div>
@@ -512,6 +530,25 @@ function Profile({ profile, close, save, busy }) {
             onChange={(e) => set({ ...p, budget: Number(e.target.value) })}
           />
         </label>
+        <div
+          className="wrap budgetOptions"
+          role="group"
+          aria-label="Budget presets"
+        >
+          {[300, 500, 1000, 2000, 5000].map((budget) => (
+            <button
+              type="button"
+              key={budget}
+              aria-pressed={p.budget === budget}
+              onClick={() => {
+                warn([])
+                set({ ...p, budget })
+              }}
+            >
+              {money(budget * 100)}
+            </button>
+          ))}
+        </div>
         <fieldset>
           <legend>Allergens to avoid</legend>
           <div className="wrap">
@@ -585,8 +622,7 @@ export default function Page() {
   }, [])
   const [profile, setProfile] = useState(defaults),
     [sessionTag, setSessionTag] = useState(''),
-    [drafts, setDrafts] = useState([]),
-    [pendingDish, setPendingDish] = useState(null),
+    [quick, setQuick] = useState(false),
     [decision, setDecision] = useState(null),
     [cart, setCart] = useState(empty)
   const [messages, setMessages] = useState([]),
@@ -765,21 +801,46 @@ export default function Page() {
   function retirePicks() {
     setMessages((list) => list.map(retireMenu))
   }
-  function checkSavedDish(dish) {
-    run(async () => {
-      setTrace('Checking the current menu at ' + dish.restaurant + '…')
-      const result = await call('refreshDish', {
-        ...dish,
-        version: cart.version,
-      })
-      retirePicks()
-      say(result.message, {
+  function chooseDish(d) {
+    return change(
+      d,
+      (cart.items.find((item) => item.id === d.id)?.quantity ?? 0) +
+        (d.servings ?? 1),
+      true,
+    )
+  }
+  function checkPreview(d, open) {
+    return recheck({
+      name: d.name,
+      restaurant: d.r.name,
+      servings: d.servings ?? 1,
+      id: d.id,
+      previousPrice: open ? money(d.total_paise) : undefined,
+    })
+  }
+  async function recheck(offer) {
+    const { name, restaurant, servings } = offer
+    setTrace('Checking the current menu at ' + restaurant + '…')
+    const result = await call('refreshDish', {
+      name,
+      restaurant,
+      servings,
+      version: cart.version,
+    })
+    const fresh = matchingOffer(result.picks, offer)
+    if (fresh) return chooseDish(fresh)
+    retirePicks()
+    say(
+      result.picks && offer.previousPrice
+        ? 'Please check the current menu and price before adding.'
+        : result.message,
+      {
         search: true,
         picks: result.picks,
         followUp: result.followUp,
         tools: result.trace.join(' → '),
-      })
-    })
+      },
+    )
   }
   function updateOrder(next) {
     setHistory((list) =>
@@ -803,8 +864,7 @@ export default function Page() {
   function sync(me) {
     if (me.orders) setHistory(me.orders)
     setProfile(me.profile)
-    setCart(me.cart)
-    setDrafts(me.drafts)
+    setCart(me.basket ?? me.cart)
     setFilters(me.limits)
     setQuote(null)
   }
@@ -841,7 +901,7 @@ export default function Page() {
       if (!sessionTag) return restore(await openSession(navigator.locks))
       if (!canLeaveChat()) return
       if (
-        (cart.items.length || drafts.length) &&
+        cart.items.length &&
         !window.confirm(
           'Start a new chat and clear all restaurant selections? Saved chats, preferences and orders will stay.',
         )
@@ -870,10 +930,10 @@ export default function Page() {
       say(
         'Preferences saved. I’ll use your new settings for this chat.' +
           (remove.length ? ' I removed the listed dishes.' : '') +
-          (result.cart.conflicts.includes('BUDGET_EXCEEDED')
+          ((result.basket ?? result.cart).conflicts.includes('BUDGET_EXCEEDED')
             ? ' Your cart is above the new maximum. Reduce the quantities before checkout.'
             : '') +
-          (result.cart.items.length
+          ((result.basket ?? result.cart).items.length
             ? ' Review the updated bill before confirming.'
             : ''),
       )
@@ -882,60 +942,14 @@ export default function Page() {
   function withBudget(items, apply) {
     const cost = budgetDecision(items, profile, filters)
     if (!cost) return apply()
-    const restaurant =
-      items[0].r?.name ??
-      [cart, ...drafts].find(
-        (b) => b.items[0]?.restaurant_id === items[0].restaurant_id,
-      )?.restaurant_name
-    setDecision({ ...cost, restaurant, apply })
+    setDecision({ ...cost, apply })
   }
   function saveLines(items, approved_total_paise) {
     return call('edit', {
+      grouped: true,
       version: cart.version,
       items: items.map((d) => line(d, d.quantity)),
       approved_total_paise,
-    })
-  }
-  async function switchDraft(restaurant_id, dish, discard = false) {
-    setPendingDish(null)
-    const saved = drafts.find((b) => b.items[0].restaurant_id === restaurant_id)
-    let items = discard ? [] : (saved?.items ?? [])
-    if (dish) {
-      const existing = items.find((d) => d.id === dish.id)
-      items = withQuantity(
-        items,
-        dish,
-        (existing?.quantity ?? 0) + (dish.servings ?? 1),
-        true,
-      )
-    }
-    // Reopen an over-budget draft for reductions without approving a new bill.
-    const editOnly =
-      !dish &&
-      !discard &&
-      (budgetDecision(items, profile, filters)?.hard ||
-        saved?.conflicts.some((reason) => reason !== 'BUDGET_EXCEEDED'))
-    return withBudget(editOnly ? [] : items, async (approved_total_paise) => {
-      const result = await call('draft', {
-        version: cart.version,
-        restaurant_id,
-        add: dish && line(dish, dish.servings ?? 1),
-        discard,
-        approved_total_paise,
-      })
-      sync(result)
-      say(
-        discard
-          ? 'Removed that saved selection.'
-          : 'Your active cart is now with ' +
-              result.cart.restaurant_name +
-              '. Its total is ' +
-              money(result.cart.total_paise) +
-              '.' +
-              (result.drafts.length
-                ? ' You can switch back under Saved for later.'
-                : ''),
-      )
     })
   }
   useEffect(() => {
@@ -1024,19 +1038,7 @@ export default function Page() {
   }
   async function change(d, q, add = false) {
     if (q > 99) throw Error('QUANTITY_LIMIT')
-    if (
-      add &&
-      (cart.items.some((x) => x.restaurant_id !== d.restaurant_id) ||
-        drafts.some((b) => b.items[0].restaurant_id === d.restaurant_id))
-    ) {
-      if (cart.items.length) return setPendingDish(d)
-      return switchDraft(d.restaurant_id, d)
-    }
     const items = withQuantity(cart.items, d, q, add)
-    if (items.some((x) => x.restaurant_id !== d.restaurant_id))
-      return say(
-        'Your cart is with another restaurant. Remove those items first if you’d like to switch.',
-      )
     const existing = cart.items.find((x) => x.id === d.id)
     const reducing = q < (existing?.quantity ?? 0)
     if (!reducing) check(items)
@@ -1045,10 +1047,12 @@ export default function Page() {
       const c = useMcp
         ? await call('add_to_cart', {
             ...line(d, d.servings ?? 1),
+            grouped: true,
             version: cart.version,
           })
         : existing
           ? await call('quantity', {
+              grouped: true,
               version: cart.version,
               ...line(d, q),
               approved_total_paise: approved,
@@ -1091,14 +1095,14 @@ export default function Page() {
         setCart(c)
         setQuote(null)
       }
-      const q = await call('preview_order', { version })
+      const q = await call('preview_order', { version, grouped: true })
       if (q.receipt.estimated_minutes > filters.eta)
         return say(
           'This would arrive later than you asked. Try a quicker dish.',
         )
       setQuote(q)
       setCart(q.receipt)
-      say('Does this bill look right? Say “yes” to place the demo order.', {
+      say('Review your full bill before confirming this demo order.', {
         bill: q.receipt,
         tools: 'preview_order',
       })
@@ -1135,7 +1139,7 @@ export default function Page() {
     await api(
       sessionTag,
       'discover',
-      { restaurant: cart.items[0]?.restaurant_id },
+      { restaurant: swap?.restaurant_id },
       (row) => {
         if (row.error) throw Error(row.error)
         if (row.count !== undefined) total = row.count
@@ -1185,12 +1189,10 @@ export default function Page() {
         )
       })
     }
-    say(
-      'Here are my picks' +
-        (cart.items.length ? ' from your cart’s restaurant' : '') +
-        '. Prices include tax and delivery for one serving.',
-      { picks, tools },
-    )
+    say('Here are my picks. Prices include tax and delivery for one serving.', {
+      picks,
+      tools,
+    })
   }
   function send(raw) {
     const text = raw.trim()
@@ -1290,17 +1292,14 @@ export default function Page() {
           ({ first: 1, second: 2, third: 3, fourth: 4 }[choice[1]] ||
             Number(choice[1])) - 1
         const d = latestPick(messages, index)
-        if (!d && messages.findLast((m) => m.search)?.previews)
-          return say(
-            'Those dishes are for later. Search again once the kitchens open to order.',
+        if (d) return chooseDish(d)
+        const preview = messages.findLast((m) => m.search)?.previews?.[index]
+        if (preview)
+          return checkPreview(
+            preview,
+            serviceHours(preview.r.open_hours, now)?.open,
           )
-        if (!d) return say('Which meal would you like me to look up?')
-        return change(
-          d,
-          (cart.items.find((x) => x.id === d.id)?.quantity || 0) +
-            (d.servings ?? 1),
-          true,
-        )
+        return say('Which meal would you like me to look up?')
       }
       let response
       await api(sessionTag, 'turn', { text, version: cart.version }, (row) => {
@@ -1365,10 +1364,6 @@ export default function Page() {
   }
   const edit = (d, q) => run(() => change(d, q))
   const count = cart.items.reduce((s, d) => s + d.quantity, 0)
-  const totalCount = drafts.reduce(
-    (n, b) => n + b.items.reduce((s, d) => s + d.quantity, 0),
-    count,
-  )
   const currentProfile = mealPreferences(profile, filters)
   const hasRecentMeals = history
     .slice(0, 10)
@@ -1376,6 +1371,30 @@ export default function Page() {
   const shortcuts = hasRecentMeals
     ? [[Clock3, 'Order again', 'Show my usual', 'gold'], ...prompts.slice(0, 3)]
     : prompts
+  const dishes =
+    currentProfile.diet === 'nonveg'
+      ? [
+          'Hyderabadi chicken biryani',
+          'Mutton biryani',
+          'Chicken curry',
+          'Fish fry',
+        ]
+      : currentProfile.diet === 'jain'
+        ? ['Jain food', 'Jain dosa']
+        : ['Masala dosa', 'Paneer', 'Fried rice', 'Biryani']
+  const quickPicks = [
+    ...(hasRecentMeals ? [shortcuts[0]] : []),
+    [Flame, 'Spicy under ₹300', prompts[0][2]],
+    [Soup, 'Biryani', 'Show me biryani'],
+    ...prompts.slice(1),
+    ...dishes
+      .filter((name) => name !== 'Biryani')
+      .map((name) => [Soup, name, 'Show me ' + name]),
+    [IndianRupee, 'Under ₹500', 'Meals under ₹500'],
+    [Timer, 'Within 45 min', 'Food within 45 minutes'],
+    [Leaf, 'Mild dishes', 'Show me mild food'],
+    ...(count ? [[ShoppingBag, 'Review order', 'Review order']] : []),
+  ]
   const cityButton = (
     <button
       className="city"
@@ -1428,12 +1447,7 @@ export default function Page() {
           className="mobile"
           onClick={() => setDrawer(true)}
           aria-label="Cart"
-          title={
-            count +
-            ' in your cart, ' +
-            (totalCount - count) +
-            ' saved for later'
-          }
+          title={count + ' in your cart'}
         >
           <ShoppingBag size={21} />
           {count}
@@ -1567,7 +1581,7 @@ export default function Page() {
                             hours={m.hours}
                             now={now}
                             busy={busy}
-                            onCheck={checkSavedDish}
+                            onCheck={(dish) => run(() => recheck(dish))}
                           />
                         )}
                         {m.followUp && i === messages.length - 1 && (
@@ -1585,91 +1599,75 @@ export default function Page() {
                         {m.stale && (
                           <small>Earlier suggestions · Search updated</small>
                         )}
-                        {m.previews && (
-                          <div className="upcoming">
-                            <div className="opening">
-                              <Clock3 size={15} /> Opens at {m.opening}
-                            </div>
-                            {m.previews.map((d) => (
-                              <div className="later" key={d.id}>
-                                <div>
-                                  <strong>
-                                    {d.servings > 1 && d.servings + ' × '}
-                                    {d.name}
-                                  </strong>
-                                  <small>{d.r.name}</small>
-                                  <KitchenHours
-                                    schedule={d.r.open_hours}
-                                    now={now}
-                                  />
-                                  <DishDetails dish={d} />
-                                </div>
-                                <strong>{money(d.total_paise)}</strong>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                        {m.picks?.map((d) => (
-                          <div className="dish" key={d.id}>
-                            <div>
-                              <strong>{d.name}</strong>
-                              {d.recentOrders && (
-                                <small className="orderedBefore">
-                                  {d.recentOrders === 1
-                                    ? 'Ordered before'
-                                    : 'In ' + d.recentOrders + ' recent orders'}
+                        {(m.picks ?? m.previews)?.map((d) => {
+                          const open =
+                            serviceHours(d.r.open_hours, now)?.open !== false
+                          return (
+                            <div className="dish" key={d.id}>
+                              <div>
+                                <strong>{d.name}</strong>
+                                {d.recentOrders && (
+                                  <small className="orderedBefore">
+                                    {d.recentOrders === 1
+                                      ? 'Ordered before'
+                                      : 'In ' +
+                                        d.recentOrders +
+                                        ' recent orders'}
+                                  </small>
+                                )}
+                                <small>
+                                  {d.r.name} · ★ {d.rating}
+                                  {open &&
+                                    !m.previews &&
+                                    d.estimated_minutes != null &&
+                                    ' · ~' + d.estimated_minutes + ' min'}
                                 </small>
-                              )}
-                              <small>
-                                {d.r.name} · ★ {d.rating} · ~
-                                {d.estimated_minutes} min
-                              </small>
-                              <KitchenHours
-                                schedule={d.r.open_hours}
-                                now={now}
-                              />
-                              <DishDetails dish={d} />
-                              <small className="dishPrice">
-                                {money(d.price * 100 * (d.servings ?? 1))} food
-                                + {money(d.price * 5 * (d.servings ?? 1))} tax +
-                                ₹20 delivery
-                              </small>
+                                <KitchenHours
+                                  schedule={d.r.open_hours}
+                                  now={now}
+                                />
+                                <DishDetails dish={d} />
+                                <small className="dishPrice">
+                                  {money(d.price * 100 * (d.servings ?? 1))}{' '}
+                                  food +{' '}
+                                  {money(d.price * 5 * (d.servings ?? 1))} tax +
+                                  ₹20 delivery
+                                </small>
+                              </div>
+                              <button
+                                disabled={busy}
+                                aria-label={
+                                  (open ? 'Add ' : 'Check availability for ') +
+                                  d.name +
+                                  ' from ' +
+                                  d.r.name +
+                                  ', ' +
+                                  money(d.total_paise) +
+                                  ' for ' +
+                                  (d.servings ?? 1) +
+                                  ' delivered'
+                                }
+                                onClick={() =>
+                                  run(() =>
+                                    m.previews || !open
+                                      ? checkPreview(d, open)
+                                      : chooseDish(d),
+                                  )
+                                }
+                              >
+                                {open ? (
+                                  <>
+                                    <Plus size={15} /> Add{' '}
+                                    {d.servings > 1 ? '× ' + d.servings : ''}
+                                  </>
+                                ) : (
+                                  'Check availability'
+                                )}{' '}
+                                · {money(d.total_paise)}
+                              </button>
                             </div>
-                            <button
-                              disabled={
-                                busy ||
-                                m.stale ||
-                                serviceHours(d.r.open_hours, now)?.open ===
-                                  false
-                              }
-                              aria-label={
-                                'Add ' +
-                                d.name +
-                                ' from ' +
-                                d.r.name +
-                                ', ' +
-                                money(d.total_paise) +
-                                ' for ' +
-                                (d.servings ?? 1) +
-                                ' delivered'
-                              }
-                              onClick={() =>
-                                run(() =>
-                                  change(
-                                    d,
-                                    (cart.items.find((x) => x.id === d.id)
-                                      ?.quantity || 0) + (d.servings ?? 1),
-                                    true,
-                                  ),
-                                )
-                              }
-                            >
-                              <Plus size={15} /> Add{' '}
-                              {d.servings > 1 ? '× ' + d.servings : ''} ·{' '}
-                              {money(d.total_paise)}
-                            </button>
-                          </div>
-                        ))}
+                          )
+                        })}
                         {m.bill && <Bill cart={m.bill} detail />}
                         {m.tools && (
                           <details className="steps">
@@ -1736,6 +1734,32 @@ export default function Page() {
             )}
           </div>
           <div className="bottom">
+            {(messages.length > 0 || orders.length > 0) && !quote && (
+              <div className="quickRail">
+                <button
+                  type="button"
+                  aria-haspopup="dialog"
+                  disabled={busy || !sessionTag}
+                  onClick={() => setQuick(true)}
+                >
+                  <LayoutGrid size={16} />
+                  All picks
+                </button>
+                <div role="group" aria-label="Quick suggestions">
+                  {quickPicks.map(([Icon, label, query]) => (
+                    <button
+                      type="button"
+                      disabled={busy || !sessionTag}
+                      key={label}
+                      onClick={() => send(query)}
+                    >
+                      <Icon size={15} />
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
             <form
               className="composer"
               onSubmit={(e) => {
@@ -1748,11 +1772,7 @@ export default function Page() {
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 maxLength={500}
-                placeholder={
-                  hasRecentMeals
-                    ? 'Try “show my usual”'
-                    : 'Try “₹300 kulla kaarama venum”'
-                }
+                placeholder="Ask Genie or tap a suggestion"
               />
               <button
                 aria-label="Send"
@@ -1782,7 +1802,7 @@ export default function Page() {
               <X />
             </button>
           </div>
-          {!totalCount ? (
+          {!count ? (
             <div className="empty">
               <Tiffin />
               <h3>Your cart is empty</h3>
@@ -1793,17 +1813,9 @@ export default function Page() {
             </div>
           ) : (
             <div className="lines">
-              {count > 0 && (
-                <div className="kitchen">
-                  {cart.restaurant_name}
-                  <small>Active order · One restaurant per bill</small>
-                  {filters.profile_budget_for?.includes(
-                    cart.items[0].restaurant_id,
-                  ) && (
-                    <small>
-                      Using your {money(profile.budget * 100)} saved maximum
-                    </small>
-                  )}
+              {cart.deliveries && (
+                <div className="combined">
+                  One checkout · {cart.deliveries.length} deliveries
                 </div>
               )}
               {cart.conflicts?.length === 1 &&
@@ -1821,95 +1833,56 @@ export default function Page() {
                   </p>
                 )
               )}
-              {cart.items.map((d) => (
-                <div className="item" key={d.id} data-dish-id={d.id}>
-                  <strong>{d.name}</strong>
-                  <small className="unitPrice">
-                    {money(d.price * 100)} each
-                  </small>
-                  <div className="row">
-                    <div className="step">
-                      <button
-                        disabled={busy}
-                        aria-label={
-                          (d.quantity === 1
-                            ? 'Remove '
-                            : 'Decrease quantity of ') + d.name
-                        }
-                        onClick={() => edit(d, d.quantity - 1)}
-                      >
-                        {d.quantity === 1 ? (
-                          <Trash2 size={14} />
-                        ) : (
-                          <Minus size={14} />
-                        )}
-                      </button>
-                      <output aria-label={'Quantity of ' + d.name}>
-                        {d.quantity}
-                      </output>
-                      <button
-                        disabled={busy || d.quantity >= 99}
-                        aria-label={'Increase quantity of ' + d.name}
-                        onClick={() => edit(d, d.quantity + 1)}
-                      >
-                        <Plus size={14} />
-                      </button>
-                    </div>
-                    {money(d.price * d.quantity * 100)}
+              {deliveryGroups(cart).map((group) => (
+                <section key={group.restaurant_id}>
+                  <div className="kitchen">
+                    {group.restaurant_name}
+                    <small>
+                      {money(group.delivery_paise)} delivery{' '}
+                      {group.estimated_minutes != null &&
+                        '· ~' + group.estimated_minutes + ' min'}
+                    </small>
                   </div>
-                </div>
-              ))}
-              {!!drafts.length && (
-                <section
-                  className="drafts"
-                  aria-label="Saved restaurant selections"
-                >
-                  <h3>Saved for later · {totalCount - count}</h3>
-                  <small>Separate bills and delivery fees</small>
-                  {drafts.map((b) => {
-                    const id = b.items[0].restaurant_id
-                    return (
-                      <div className="saved" key={id}>
-                        <strong>{b.restaurant_name}</strong>
-                        <small>
-                          {b.items
-                            .map((d) => d.quantity + ' × ' + d.name)
-                            .join(', ')}
-                        </small>
-                        <div className="row">
-                          <span>
-                            {money(b.total_paise)} · ~{b.estimated_minutes} min
-                          </span>
+                  {group.items.map((d) => (
+                    <div className="item" key={d.id} data-dish-id={d.id}>
+                      <strong>{d.name}</strong>
+                      <small className="unitPrice">
+                        {money(d.price * 100)} each
+                      </small>
+                      <div className="row">
+                        <div className="step">
                           <button
-                            className="switch"
                             disabled={busy}
-                            aria-label={'Switch to ' + b.restaurant_name}
-                            onClick={() => run(() => switchDraft(id))}
+                            aria-label={
+                              (d.quantity === 1
+                                ? 'Remove '
+                                : 'Decrease quantity of ') + d.name
+                            }
+                            onClick={() => edit(d, d.quantity - 1)}
                           >
-                            Switch
+                            {d.quantity === 1 ? (
+                              <Trash2 size={14} />
+                            ) : (
+                              <Minus size={14} />
+                            )}
                           </button>
+                          <output aria-label={'Quantity of ' + d.name}>
+                            {d.quantity}
+                          </output>
                           <button
-                            disabled={busy}
-                            aria-label={'Discard ' + b.restaurant_name}
-                            onClick={() => {
-                              if (
-                                window.confirm(
-                                  'Remove your saved items from ' +
-                                    b.restaurant_name +
-                                    '?',
-                                )
-                              )
-                                run(() => switchDraft(id, undefined, true))
-                            }}
+                            disabled={busy || d.quantity >= 99}
+                            aria-label={'Increase quantity of ' + d.name}
+                            onClick={() => edit(d, d.quantity + 1)}
                           >
-                            <Trash2 size={15} />
+                            <Plus size={14} />
                           </button>
                         </div>
+                        {money(d.price * d.quantity * 100)}
                       </div>
-                    )
-                  })}
+                    </div>
+                  ))}
                 </section>
-              )}
+              ))}
             </div>
           )}
           <footer>
@@ -1975,6 +1948,11 @@ export default function Page() {
       {decision && (
         <BudgetDialog
           decision={decision}
+          edit={() => {
+            setDecision(null)
+            setDrawer(false)
+            setModal(true)
+          }}
           close={() => setDecision(null)}
           approve={() => {
             setDecision(null)
@@ -1982,32 +1960,43 @@ export default function Page() {
           }}
         />
       )}
-      {pendingDish && (
-        <MealDialog
-          title="Switch restaurant"
-          close={() => setPendingDish(null)}
-        >
-          <h2>Switch restaurant?</h2>
-          <p>
-            I’ll save your items from <strong>{cart.restaurant_name}</strong>{' '}
-            and add {pendingDish.servings ?? 1} × {pendingDish.name} to your
-            selection from <strong>{pendingDish.r.name}</strong>.
-          </p>
+      {quick && (
+        <MealDialog title="Quick picks" close={() => setQuick(false)}>
+          <div className="row">
+            <h2>Quick picks</h2>
+            <button
+              aria-label="Close quick picks"
+              onClick={() => setQuick(false)}
+            >
+              <X size={20} />
+            </button>
+          </div>
           <p className="note">
-            Each restaurant has its own bill, delivery fee and confirmation.
-            Switch back any time in your cart.
+            {profile.city} · {diets[currentProfile.diet]} ·{' '}
+            {money(profile.budget * 100)} max
           </p>
+          <div className="quickGrid">
+            {quickPicks.map(([Icon, label, query]) => (
+              <button
+                key={label}
+                onClick={() => {
+                  setQuick(false)
+                  send(query)
+                }}
+              >
+                <Icon size={18} />
+                {label}
+              </button>
+            ))}
+          </div>
           <button
-            className="primary"
-            disabled={busy}
-            onClick={() =>
-              run(() => switchDraft(pendingDish.restaurant_id, pendingDish))
-            }
+            className="link"
+            onClick={() => {
+              setQuick(false)
+              setModal(true)
+            }}
           >
-            Save and switch
-          </button>
-          <button className="link" onClick={() => setPendingDish(null)}>
-            Keep current cart
+            <SlidersHorizontal size={16} /> Edit preferences
           </button>
         </MealDialog>
       )}
@@ -2025,10 +2014,23 @@ function Bill({ cart, detail }) {
         </strong>
       )}
       {detail &&
-        cart.items.map((d) => (
-          <div className="row" key={d.id}>
-            {d.quantity} × {d.name}
-            <span>{money(d.quantity * d.price * 100)}</span>
+        deliveryGroups(cart).map((group) => (
+          <div key={group.restaurant_id}>
+            {cart.deliveries && (
+              <div className="deliveryName">
+                <strong>{group.restaurant_name}</strong>
+                <small>
+                  {money(group.delivery_paise)} delivery · ~
+                  {group.estimated_minutes} min
+                </small>
+              </div>
+            )}
+            {group.items.map((d) => (
+              <div className="row" key={d.id}>
+                {d.quantity} × {d.name}
+                <span>{money(d.quantity * d.price * 100)}</span>
+              </div>
+            ))}
           </div>
         ))}
       {cart.items.length > 0 && (
@@ -2037,7 +2039,11 @@ function Bill({ cart, detail }) {
             Items<span>{money(cart.subtotal_paise)}</span>
           </div>
           <div className="row">
-            Delivery · ~{cart.estimated_minutes} min
+            {cart.deliveries
+              ? 'Delivery × ' + cart.deliveries.length
+              : 'Delivery'}
+            {cart.estimated_minutes != null &&
+              ' · ~' + cart.estimated_minutes + ' min'}
             <span>{money(cart.delivery_paise)}</span>
           </div>
           <div className="row">

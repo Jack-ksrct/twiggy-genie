@@ -84,9 +84,7 @@ export async function refreshDish(
         ? Infinity
         : me.profile.budget * 100 - Number(!!me.profile.exclusive)
     const cap = Math.min(me.limits.cap ?? Infinity, maximum)
-    const cart = [me.cart, ...me.drafts].find(
-      (b) => b.items[0]?.restaurant_id === r.id,
-    )
+    const cart = me.basket ?? me.cart
     const picks = dishes
       .filter(
         (d) =>
@@ -100,13 +98,8 @@ export async function refreshDish(
       }))
       .filter((d) => {
         const existing =
-          cart?.items.find((line) => line.id === d.id)?.quantity ?? 0
-        const subtotal = (cart?.subtotal_paise ?? 0) + d.price * servings * 100
-        return (
-          existing + servings <= 99 &&
-          d.total_paise <= cap &&
-          subtotal + Math.floor(subtotal / 20) + 2000 <= maximum
-        )
+          cart.items.find((line) => line.id === d.id)?.quantity ?? 0
+        return existing + servings <= 99 && d.total_paise <= cap
       })
     if (!picks.length) return unavailable
     return {
@@ -209,7 +202,7 @@ export async function runTurn(auth, text, emit = () => {}, version) {
   })
   try {
     if (/^make it (one|two|three|\d+)$/.test(t)) {
-      const cart = await call('view_cart')
+      const cart = await call('view_cart', { grouped: true })
       if (cart.items.length !== 1)
         return done('clarify', 'Which dish should I change?')
       const term = t.split(' ').pop()
@@ -219,7 +212,11 @@ export async function runTurn(auth, text, emit = () => {}, version) {
       const updated = await rest(
         '/api/cart',
         'PUT',
-        { version: cart.version, items: [line(cart.items[0], q)] },
+        {
+          version: cart.version,
+          grouped: true,
+          items: [line(cart.items[0], q)],
+        },
         auth,
       )
       return done('edit', 'Updated your cart.', { cart: updated })
@@ -255,7 +252,7 @@ export async function runTurn(auth, text, emit = () => {}, version) {
     }
     if (plan?.tool === 'view_cart' && /cart|bill/.test(t))
       return done('view', 'Here is your cart.', {
-        cart: await call('view_cart'),
+        cart: await call('view_cart', { grouped: true }),
       })
     if (
       plan?.tool === 'track_order' &&
@@ -333,7 +330,7 @@ export async function runTurn(auth, text, emit = () => {}, version) {
       'search_restaurants',
       {
         include_upcoming: true,
-        ...(me.cart.items.length ? {} : { explain_servings: q }),
+        ...((me.basket ?? me.cart).items.length ? {} : { explain_servings: q }),
       },
     )
     const maximum =
@@ -414,11 +411,12 @@ export async function runTurn(auth, text, emit = () => {}, version) {
         { limits },
       )
     }
-    const current = me.cart.items[0]?.restaurant_id
+    const basket = me.basket ?? me.cart
+    const current = new Set(basket.items.map((d) => d.restaurant_id))
     const otherOnly = /\b(?:another|different|other) restaurants?\b/.test(t)
     const matchesRestaurant = (r) =>
       (!named || r.name.toLowerCase() === named) &&
-      (!otherOnly || r.id !== current)
+      (!otherOnly || !current.has(r.id))
     const active = restaurants.filter(matchesRestaurant)
     if (!upcoming && named && !active.length) {
       return conflict(
@@ -488,11 +486,6 @@ export async function runTurn(auth, text, emit = () => {}, version) {
       return done('clarify', 'What kind of dish would you like?', { limits })
     if (!/\b(?:cheap(?:est)?|fast(?:est)?|quick|top|rated|budget)\b/.test(t))
       ranked.sort((a, b) => relevance(b) - relevance(a))
-    const saved = new Map(
-      (me.drafts ?? []).map((b) => [b.items[0].restaurant_id, b]),
-    )
-    const separate = (d) =>
-      (current && d.restaurant_id !== current) || saved.has(d.restaurant_id)
     const draft =
       /^(order|get me|add)\b/.test(t) || /\bfor (two|three|\d+)\b/.test(wanted)
     // Only promote familiar meals while browsing. Never let history choose
@@ -502,18 +495,7 @@ export async function runTurn(auth, text, emit = () => {}, version) {
       !/\b(?:cheap(?:est)?|fast(?:est)?|quick|top|rated|budget|best)\b/.test(t)
     const picks = memory
       .rank(ranked, promote)
-      .filter((d) => {
-        const subtotal =
-          (d.restaurant_id === current ? me.cart : saved.get(d.restaurant_id))
-            ?.subtotal_paise || 0
-        const value = subtotal + d.price * 100 * q
-        // The requested price filters each suggestion. Crossing it with a
-        // combined bill requires a separate decision before an actual edit.
-        return (
-          d.price * q * 105 + 2000 <= cap &&
-          value + value / 20 + 2000 <= maximum
-        )
-      })
+      .filter((d) => d.price * q * 105 + 2000 <= cap)
       .filter(
         (d, i, a) =>
           a.findIndex(
@@ -544,12 +526,12 @@ export async function runTurn(auth, text, emit = () => {}, version) {
         )
       return done(
         'upcoming',
-        `Kitchens in ${city} are closed until ${opening}. Here’s what you can get then, including tax and delivery. Search again when they open to order.`,
+        `Here are some options for ${city}. The first kitchens open at ${opening}. Prices include tax and delivery.`,
         { limits, previews: picks, opening },
       )
     }
     if (!picks.length) {
-      if (!me.cart.items.length && (dessert || required.length)) {
+      if (!basket.items.length && (dessert || required.length)) {
         // A fallback must be selected explicitly. Never substitute it in a draft.
         const alternatives = rank(rows, '', limits)
           .filter((d) => !dessert || d.r.cuisine !== 'Desserts')
@@ -602,10 +584,7 @@ export async function runTurn(auth, text, emit = () => {}, version) {
           : 'I’ve marked dishes you ordered before that fit this search.') +
           ' Prices include tax and delivery for ' +
           (q === 1 ? 'one serving.' : q + ' servings.') +
-          (allergies.size ? ' Check ingredients with the restaurant.' : '') +
-          (picks.some(separate)
-            ? ' Each restaurant checks out separately.'
-            : ''),
+          (allergies.size ? ' Check ingredients with the restaurant.' : ''),
         { picks, limits },
       )
     if (
@@ -614,16 +593,22 @@ export async function runTurn(auth, text, emit = () => {}, version) {
         t,
       )
     ) {
-      if (separate(picks[0]))
+      if (current.size && !current.has(picks[0].restaurant_id))
         return done(
           'suggest',
-          'Each restaurant has its own bill. Select a dish to switch restaurants and keep your other selections.',
+          'Add a dish from another restaurant to the same bill. Each kitchen has its own delivery fee and arrival time.',
           { picks, limits },
         )
-      const nextSubtotal = me.cart.subtotal_paise + picks[0].price * q * 100
+      const nextTotal =
+        basket.total_paise +
+        picks[0].price * q * 105 +
+        (current.size ? 0 : 2000)
       if (
-        nextSubtotal + nextSubtotal / 20 + 2000 > cap &&
-        !limits.profile_budget_for?.includes(current)
+        nextTotal > maximum ||
+        (nextTotal > cap &&
+          ![...current, picks[0].restaurant_id].every((id) =>
+            limits.profile_budget_for?.includes(id),
+          ))
       )
         return done(
           'suggest',
@@ -632,9 +617,13 @@ export async function runTurn(auth, text, emit = () => {}, version) {
         )
       const cart = await call('add_to_cart', {
         ...line(picks[0], q),
+        grouped: true,
         version: searchVersion,
       })
-      const quote = await call('preview_order', { version: cart.version })
+      const quote = await call('preview_order', {
+        version: cart.version,
+        grouped: true,
+      })
       return done(
         'preview',
         'Review this simulated order. Say “yes” to confirm.',
@@ -646,10 +635,7 @@ export async function runTurn(auth, text, emit = () => {}, version) {
       allergies.size
         ? 'These options passed the listed exclusions. Check ingredients with the restaurant.'
         : 'Here are my picks. Prices include tax and delivery for ' +
-            (q === 1 ? 'one serving.' : q + ' servings.') +
-            (picks.some(separate)
-              ? ' Each restaurant checks out separately.'
-              : ''),
+            (q === 1 ? 'one serving.' : q + ' servings.'),
       { picks, limits },
     )
   } finally {
