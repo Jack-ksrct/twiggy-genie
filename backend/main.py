@@ -727,6 +727,10 @@ def verify(s, key):
     q = s.quote
     if not q or q["confirmation_id"] != key or time() >= q["expires"]:
         raise HTTPException(409, "PREVIEW_REQUIRED")
+    # A pre-upgrade MCP quote may have omitted another kitchen. Require a
+    # fresh preview instead of placing a partial order or expanding consent.
+    if q.get("web") is False and s.drafts and not q.get("grouped"):
+        raise HTTPException(409, "BILL_CHANGED")
     current_bill = basket_snapshot(s) if q.get("grouped") else snapshot(s, s.cart)
     if current_bill != q["receipt"]:
         raise HTTPException(409, "BILL_CHANGED")
@@ -836,6 +840,12 @@ def priced_menu(rows, profile):
     return result
 
 
+def mcp_grouped(s, requested: bool) -> bool:
+    # Resolve under the same owner lock as the operation. A client may send
+    # false by default even when a previous call opted into multiple kitchens.
+    return requested or bool(s.drafts)
+
+
 @server.tool(name="add_to_cart")
 @authorized
 def add(
@@ -846,21 +856,21 @@ def add(
     version: StrictInt | None = None,
     grouped: StrictBool = False,
 ) -> contracts.Bill:
-    """Add servings. Use grouped=true across tools to combine restaurant deliveries into one checkout."""
+    """Add servings. Pass grouped=true to add a second restaurant. Later calls keep the combined cart."""
     if version is not None:
         Revision(version=version).check(ctx)
     return add_to_cart(
         Line(restaurant_id=restaurant_id, dish_id=dish_id, quantity=quantity),
         ctx,
-        grouped,
+        mcp_grouped(ctx, grouped),
     )
 
 
 @server.tool(name="view_cart")
 @authorized
 def cart(ctx: Context, grouped: StrictBool = False) -> contracts.Bill:
-    """Read the active kitchen, or all deliveries together with grouped=true."""
-    return basket_snapshot(ctx) if grouped else view_cart(ctx)
+    """Read the full bill. An existing multi-restaurant cart always includes all deliveries."""
+    return basket_snapshot(ctx) if mcp_grouped(ctx, grouped) else view_cart(ctx)
 
 
 @server.tool(name="preview_order")
@@ -868,10 +878,10 @@ def cart(ctx: Context, grouped: StrictBool = False) -> contracts.Bill:
 def preview(
     ctx: Context, version: StrictInt | None = None, grouped: StrictBool = False
 ) -> contracts.Quote:
-    """Issue a 180 second quote. Use grouped=true for all deliveries. Wait for explicit consent."""
+    """Quote the entire cart across all kitchens for 180 seconds. Wait for explicit consent."""
     if version is not None:
         Revision(version=version).check(ctx)
-    q = preview_order(ctx, grouped)
+    q = preview_order(ctx, mcp_grouped(ctx, grouped))
     q["web"] = ctx.request_web
     return q
 

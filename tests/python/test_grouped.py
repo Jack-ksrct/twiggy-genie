@@ -29,6 +29,24 @@ class GroupedTests(unittest.TestCase):
     def me(self):
         return self.request("me", method="GET")
 
+    def test_pre_upgrade_partial_mcp_quote_requires_fresh_consent(self):
+        token = api.provision(api.Profile(city="Chennai", diet="nonveg", budget=5000))[
+            "token"
+        ]
+        with api.store.transaction(token, "mcp") as session:
+            api.add_to_cart(api.Line(**self.first), session)
+            api.add_to_cart(api.Line(**self.second), session, grouped=True)
+            old = api.preview_order(session, grouped=False)
+            old["web"] = False
+            self.assertEqual(len(old["receipt"]["items"]), 1)
+
+        with api.store.transaction(token, "mcp") as session:
+            with self.assertRaises(api.HTTPException) as error:
+                api.checkout(session, old["confirmation_id"], False)
+            self.assertEqual(error.exception.detail, "BILL_CHANGED")
+            self.assertEqual(len(api.basket_items(session)), 2)
+            self.assertTrue(api.mcp_grouped(session, False))
+
     def test_one_bill_and_atomic_checkout(self):
         self.add(self.first)
         bill = self.add(self.second)
