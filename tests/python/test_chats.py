@@ -3,7 +3,7 @@
 import unittest
 from uuid import uuid4
 
-from .test_api import client, login
+from .test_api import api, client, login
 
 
 def token(response):
@@ -102,7 +102,7 @@ class ChatHistoryTests(unittest.TestCase):
             )
         )
         self.assertEqual(self.post("list", {}, auth=other)["threads"], [])
-        guest = login()
+        another = login()
         external = token(client.post("/api/eval/token", json=self.profile))
         for action, body in [
             ("append", self.chat),
@@ -110,26 +110,46 @@ class ChatHistoryTests(unittest.TestCase):
             ("read", self.key),
         ]:
             self.post(action, body, 404, other)
-            self.post(action, body, 404, guest)
+            self.post(action, body, 404, another)
             self.post(action, body, 401, external)
         self.assertEqual(
-            self.post("list", {"query": "Idli"}, auth=guest)["threads"], []
+            self.post("list", {"query": "Idli"}, auth=another)["threads"], []
         )
         self.post("list", {}, 401, external)
         self.post("list", {"owner": "different"}, 422)
         self.assertEqual(len(self.post("read", self.key)["messages"]), 2)
 
+    def legacy_guest(self, *threads):
+        # Model an existing browser cookie from the release before mandatory login.
+        headers = login()
+        for thread in threads:
+            self.post("append", thread, auth=headers)
+        with api.store.database().connection() as db:
+            owner = api.store.owner_for(db, headers["Authorization"].split()[1])
+            db.execute(
+                "update accounts set email=null,password_hash=null where id=%s",
+                (owner,),
+            )
+        return headers
+
+    def test_web_guest_creation_and_old_cookies_cannot_open_the_app(self):
+        self.assertEqual(client.post("/api/guest", json=self.profile).status_code, 404)
+        guest = self.legacy_guest(self.chat)
+        for path in ("/api/me", "/api/session", "/api/cart"):
+            self.assertEqual(client.get(path, headers=guest).status_code, 403)
+        self.post("list", {}, 403, guest)
+        self.post("append", new_chat("New message"), 403, guest)
+        self.post("read", self.key, 403, guest)
+        self.post("delete", self.key, 403, guest)
+
     def test_guest_can_keep_multiple_chats_without_moving_profile_on_login(self):
-        guest = login()
-        self.post("append", self.chat, auth=guest)
-        self.post("reset", {"version": 0}, auth=guest)
-        self.post("append", new_chat("Dinner"), auth=guest)
+        guest = self.legacy_guest(self.chat, new_chat("Dinner"))
         self.post("append", new_chat("Breakfast"))
         bad = dict(self.credentials, password=str(uuid4()))
         self.assertEqual(
             client.post("/api/login", json=bad, headers=guest).status_code, 401
         )
-        self.assertEqual(len(self.post("list", {}, auth=guest)["threads"]), 2)
+        self.post("list", {}, 403, guest)
         self.assertEqual(len(self.post("list", {})["threads"]), 1)
         auth = token(client.post("/api/login", json=self.credentials, headers=guest))
         self.post("list", {}, 401, guest)
@@ -155,9 +175,8 @@ class ChatHistoryTests(unittest.TestCase):
             self.assertEqual(
                 client.post("/api/signup", json=body, headers=headers).status_code, 409
             )
-        guest = login()
         other = new_chat("Supper")
-        self.post("append", other, auth=guest)
+        guest = self.legacy_guest(other)
         auth = token(client.post("/api/signup", json=body, headers=guest))
         self.post("list", {}, 401, guest)
         self.post("read", self.key, 404, auth)

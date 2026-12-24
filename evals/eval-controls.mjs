@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { connect, rest } from '../frontend/app/api/genie/client.mjs'
 import { invoke, runTurn } from '../frontend/app/api/genie/planner.mjs'
@@ -5,8 +6,21 @@ import { line } from '../frontend/app/agent.mjs'
 import { restrictions } from './verify-conflict.mjs'
 
 const account = (auth) => rest('/api/me', 'GET', undefined, auth)
-const login = async (profile) =>
-  'Bearer ' + (await rest('/api/guest', 'POST', profile, '')).token
+export async function login(profile) {
+  if (process.env.TWIGGY_API !== 'http://127.0.0.1:8011')
+    throw Error('Use only the isolated evaluation API')
+  const account = await rest(
+    '/api/signup',
+    'POST',
+    {
+      email: randomUUID() + '@example.test',
+      password: randomUUID(),
+      profile,
+    },
+    '',
+  )
+  return 'Bearer ' + account.token
+}
 
 // A synthetic user explicitly chooses the displayed change, then selects
 // a card. Keep this separate from the original request and its score.

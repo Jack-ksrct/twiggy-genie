@@ -46,7 +46,7 @@ async function post(name, args, expected = 200) {
   }
   const result = await res.json()
   if (name === 'logout') sessionTag = undefined
-  else if (result.sessionTag) sessionTag = result.sessionTag
+  else if (result?.sessionTag) sessionTag = result.sessionTag
   return result
 }
 const credentials = {
@@ -60,25 +60,13 @@ const profile = {
   budget: 500,
   allergens: ['groundnut'],
 }
-await post('guest', profile)
-const guestChat = {
-  id: randomUUID(),
-  create: true,
-  messages: [{ id: randomUUID(), author: 'user', text: 'Please find tiffin' }],
-}
-await post('appendChat', guestChat)
-await post('reset', { version: 0 })
-assert.equal((await post('listChats', { query: 'tiffin' })).threads.length, 1)
-const account = await post('signup', {
-  ...credentials,
-  profile,
-  keepGuestChats: true,
-})
-assert.equal(
-  (await post('readChat', { id: guestChat.id })).messages[0].text,
-  guestChat.messages[0].text,
-)
-await post('deleteChat', { id: guestChat.id })
+assert.equal(await post('session'), null)
+await post('guest', profile, 401)
+await post('turn', { text: 'vegan', version: 0 }, 401)
+await post('listChats', {}, 401)
+const account = await post('signup', { ...credentials, profile })
+assert.equal((await post('me')).email, credentials.email)
+assert.ok(account.sessionSeconds > 0 && account.sessionSeconds <= 43200)
 assert.deepEqual(account.profile.allergens, ['peanut'])
 assert.equal(account.token, undefined)
 assert.ok(account.sessionTag)
@@ -98,11 +86,13 @@ await post('appendChat', chat)
 await post('appendChat', chat)
 await post('logout')
 await post('me', {}, 401)
-await post('guest', profile)
-await post('appendChat', { ...guestChat, id: randomUUID() })
+await post('turn', { text: 'vegan', version: 0 }, 401)
+await post('readChat', { id: chat.id }, 401)
+await post('login', { ...credentials, password: randomUUID() }, 401)
+await post('discover', {}, 401)
 await post('login', credentials)
 assert.notEqual(sessionTag, account.sessionTag)
-const chats = await post('listChats', {})
+const chats = await post('listChats', { query: 'meals' })
 assert.equal(chats.threads.length, 1)
 assert.equal(chats.threads[0].title, chat.messages[0].text)
 const key = { id: chat.id }
@@ -114,7 +104,7 @@ assert.deepEqual(
 await post('deleteChat', key)
 assert.deepEqual((await post('listChats', {})).threads, [])
 console.log(
-  'Signed-in history, guest opt-in, search, duplicate retry, re-login and delete passed',
+  'Anonymous access denied, sign-in, history search, duplicate retry, re-login and delete passed',
 )
 assert.equal((await post('me')).profile.address, 'Demo')
 const result = await post('turn', {
@@ -302,12 +292,16 @@ if (minutes >= 1080 || minutes < 118) {
 await post('logout')
 
 if (minutes >= 600 && minutes < 1378) {
-  await post('guest', {
-    ...profile,
-    city: 'Bengaluru',
-    budget: 1500,
-    diet: 'all',
-    allergens: [],
+  await post('signup', {
+    email: randomUUID() + '@example.test',
+    password: randomUUID(),
+    profile: {
+      ...profile,
+      city: 'Bengaluru',
+      budget: 1500,
+      diet: 'all',
+      allergens: [],
+    },
   })
   const grouped = true
   const first = {

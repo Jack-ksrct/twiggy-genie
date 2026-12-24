@@ -26,6 +26,7 @@ import {
 } from 'lucide-react'
 import Genie, { Tiffin } from './Genie'
 import ChatSidebar from './ChatSidebar'
+import Home from './Home'
 import { normalizeRequest } from './language.mjs'
 import {
   historicalMessages,
@@ -278,40 +279,16 @@ function QuoteActions({ quote, send, review }) {
   )
 }
 
-function Account({ email, close, done, history, call }) {
-  const [signup, setSignup] = useState(false),
-    [error, setError] = useState(''),
-    [waiting, setWaiting] = useState(false)
-  async function submit(e) {
-    e.preventDefault()
-    const form = new FormData(e.currentTarget)
+function Account({ email, close, history, call }) {
+  const [error, setError] = useState('')
+  const [waiting, setWaiting] = useState(false)
+  async function signOut() {
     setWaiting(true)
-    setError('')
     try {
-      if (email) {
-        await call('logout')
-        window.location.reload()
-        return
-      } else {
-        const args = {
-          email: form.get('email'),
-          password: form.get('password'),
-        }
-        if (signup)
-          args.profile = {
-            ...defaults,
-            address: form.get('address'),
-            city: form.get('city'),
-          }
-        args.keepGuestChats = form.has('keepGuestChats')
-        await done(
-          await call(signup ? 'signup' : 'login', args),
-          args.keepGuestChats,
-        )
-      }
+      await call('logout')
+      window.location.replace('/')
     } catch (e) {
       setError(e.message)
-    } finally {
       setWaiting(false)
     }
   }
@@ -322,106 +299,36 @@ function Account({ email, close, done, history, call }) {
         if (!waiting) close()
       }}
     >
-      <form onSubmit={submit}>
-        <div className="row">
-          <h2>
-            {email ? 'Your account' : signup ? 'Create account' : 'Sign in'}
-          </h2>
-          <button
-            type="button"
-            aria-label="Close"
-            disabled={waiting}
-            onClick={close}
-          >
-            <X />
-          </button>
-        </div>
-        {email ? (
-          <>
-            <p>{email}</p>
-            <h3 className="recent">Recent orders</h3>
-            {history.length ? (
-              history.map((o) => (
-                <div key={o.order_id} className="item">
-                  {o.receipt.items
-                    .map((d) => d.quantity + ' × ' + d.name)
-                    .join(', ')}
-                  <small>
-                    {orderLabels[o.status]} · {money(o.receipt.total_paise)}
-                  </small>
-                </div>
-              ))
-            ) : (
-              <p>No orders yet.</p>
-            )}
-          </>
-        ) : (
-          <>
-            <small>
-              Signed-in chats stay in your history until you delete them.
-            </small>
-            <label>
-              Email
-              <input name="email" type="email" autoComplete="email" required />
-            </label>
-            <label>
-              Password
-              <input
-                name="password"
-                type="password"
-                autoComplete={signup ? 'new-password' : 'current-password'}
-                minLength={10}
-                maxLength={256}
-                required
-                placeholder="At least 10 characters"
-              />
-            </label>
-            {signup && (
-              <>
-                <label>
-                  City
-                  <select name="city">
-                    {Object.keys(cities).map((c) => (
-                      <option key={c}>{c}</option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Delivery address
-                  <input name="address" required maxLength={220} />
-                </label>
-                <small>
-                  We’ll start with vegetarian meals up to ₹500. You can change
-                  both in Meal preferences.
-                </small>
-              </>
-            )}
-            <label className="keepGuest">
-              <input type="checkbox" name="keepGuestChats" disabled={waiting} />
-              Keep this session’s guest chats in my account
-            </label>
-            <small>
-              Unchecked guest chats won’t be available after sign-in. Your guest
-              cart stays separate.
-            </small>
-            <button
-              className="link"
-              type="button"
-              disabled={waiting}
-              onClick={() => {
-                setSignup(!signup)
-                setError('')
-              }}
-            >
-              {signup ? 'Already registered? Sign in' : 'Create an account'}
-            </button>
-          </>
-        )}
-        {error && <p role="alert">{error}</p>}
-        <button className="primary" disabled={waiting}>
-          {email ? 'Sign out' : signup ? 'Sign up' : 'Sign in'}
+      <div className="row">
+        <h2>Your account</h2>
+        <button
+          type="button"
+          aria-label="Close"
+          disabled={waiting}
+          onClick={close}
+        >
+          <X />
         </button>
-      </form>
+      </div>
+      <p>{email}</p>
+      <h3 className="recent">Recent orders</h3>
+      {history.length ? (
+        history.map((o) => (
+          <div key={o.order_id} className="item">
+            {o.receipt.items.map((d) => d.quantity + ' × ' + d.name).join(', ')}
+            <small>
+              {orderLabels[o.status]} · {money(o.receipt.total_paise)}
+            </small>
+          </div>
+        ))
+      ) : (
+        <p>No orders yet.</p>
+      )}
+
+      {error && <p role="alert">{error}</p>}
+      <button className="primary" disabled={waiting} onClick={signOut}>
+        {waiting ? 'Signing out…' : 'Sign out'}
+      </button>
     </MealDialog>
   )
 }
@@ -604,6 +511,70 @@ function Profile({ profile, close, save, busy }) {
 }
 
 export default function Page() {
+  const [session, setSession] = useState(undefined)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    let active = true
+    try {
+      sessionStorage.removeItem('twiggy')
+    } catch {}
+    openSession()
+      .then((me) => {
+        if (active) setSession(me)
+      })
+      .catch(() => {
+        if (active) setFailed(true)
+      })
+    const changed = (event) => {
+      if (event.key === 'twiggy-account-change' || event.persisted)
+        window.location.reload()
+    }
+    window.addEventListener('storage', changed)
+    window.addEventListener('pageshow', changed)
+    return () => {
+      active = false
+      window.removeEventListener('storage', changed)
+      window.removeEventListener('pageshow', changed)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!session?.email) return
+    // The cookie lifetime doesn't restart on refresh. Clear the entire chat
+    // tree when the remaining database session time runs out, even if idle.
+    const deadline = Date.now() + session.sessionSeconds * 1000
+    const expire = () => {
+      setSession(null)
+      window.location.replace('/')
+    }
+    const timer = setTimeout(expire, session.sessionSeconds * 1000)
+    const check = () => {
+      if (document.hidden) return
+      if (Date.now() >= deadline) return expire()
+      api(session.sessionTag, 'checkSession').catch(() => {
+        // The API reloads expired/changed sessions. A network outage isn't logout.
+      })
+    }
+    document.addEventListener('visibilitychange', check)
+    return () => {
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', check)
+    }
+  }, [session])
+
+  if (!session?.email || !session?.sessionTag)
+    return (
+      <Home
+        checking={session === undefined}
+        failed={failed}
+        legacyTag={session?.legacyTag}
+        signedIn={setSession}
+      />
+    )
+  return <Chat key={session.sessionTag} initial={session} />
+}
+
+function Chat({ initial }) {
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
     let timer
@@ -882,10 +853,9 @@ export default function Page() {
     setInput('')
     setDrawer(false)
   }
-  async function restore(me, keepGuestChats = false) {
-    const preferred = keepGuestChats ? thread.current?.id : undefined
+  async function restore(me) {
     try {
-      const { id, page } = await resumeThread(me.sessionTag, api, preferred)
+      const { id, page } = await resumeThread(me.sessionTag, api)
       load(me, id, page)
     } catch (error) {
       load(me, null, null, error.message === 'CHAT_NOT_FOUND')
@@ -898,7 +868,7 @@ export default function Page() {
   }
   function reset() {
     run(async () => {
-      if (!sessionTag) return restore(await openSession(navigator.locks))
+      if (!sessionTag) return
       if (!canLeaveChat()) return
       if (
         cart.items.length &&
@@ -963,22 +933,10 @@ export default function Page() {
     return () => window.removeEventListener('beforeunload', warn)
   }, [historyError])
   useEffect(() => {
-    const changed = (event) => {
-      if (event.key === 'twiggy-account-change') window.location.reload()
-    }
-    window.addEventListener('storage', changed)
-    return () => window.removeEventListener('storage', changed)
-  }, [])
-  useEffect(() => {
     if (init.current) return
     init.current = true
-    try {
-      sessionStorage.removeItem('twiggy')
-    } catch {}
-    openSession(navigator.locks)
-      .then((me) => restore(me))
-      .catch(() => say('Connection failed. Start a new chat to retry.'))
-  }, [])
+    restore(initial)
+  }, [initial])
   useEffect(() => {
     const history = scroll.current
     if (!history) return
@@ -1441,7 +1399,7 @@ export default function Page() {
         {cityButton}
         <div className="grow" />
         <button
-          disabled={busy}
+          disabled={busy || !sessionTag}
           className="new"
           aria-label="New chat"
           title="Start a new chat"
@@ -1464,13 +1422,12 @@ export default function Page() {
           onClick={() => {
             if (!canLeaveChat()) return
             setAccount(true)
-            if (email)
-              call('me')
-                .then((m) => setHistory(m.orders))
-                .catch(() => {})
+            call('me')
+              .then((m) => setHistory(m.orders))
+              .catch(() => {})
           }}
         >
-          {email ? 'Account' : 'Sign in'}
+          Account
         </button>
       </header>
       <main>
@@ -1922,11 +1879,6 @@ export default function Page() {
               closeHistory()
               reset()
             }}
-            signIn={() => {
-              if (!canLeaveChat()) return
-              closeHistory()
-              setAccount(true)
-            }}
             open={openChat}
             removed={(id) => {
               if (thread.current?.id === id) selectThread(sessionTag, null)
@@ -1939,7 +1891,6 @@ export default function Page() {
           call={call}
           email={email}
           close={() => setAccount(false)}
-          done={restore}
           history={history}
         />
       )}

@@ -16,7 +16,6 @@ export default function ChatSidebar({
   tag,
   current,
   close,
-  signIn,
   newChat,
   open,
   removed,
@@ -194,22 +193,10 @@ export default function ChatSidebar({
           </div>
         )}
       </div>
-      {email ? (
-        <small className="sidebarFoot">
-          Signed in as <strong>{email}</strong>
-          Opening a chat keeps your current cart and preferences.
-        </small>
-      ) : (
-        <div className="sidebarFoot">
-          <small>
-            Guest chats last until this session ends (up to 12 hours). Sign in
-            and choose to keep them across devices.
-          </small>
-          <button className="link" disabled={updating} onClick={signIn}>
-            Sign in
-          </button>
-        </div>
-      )}
+      <small className="sidebarFoot">
+        Signed in as <strong>{email}</strong>
+        Opening a chat keeps your current cart and preferences.
+      </small>
     </>
   )
 }

@@ -26,6 +26,18 @@ const options = {
 function clearCookie(response) {
   response.cookies.set(cookie, '', { ...options, maxAge: 0 })
 }
+async function account(token) {
+  const { sessionExpires, ...me } = await rest(
+    '/api/me',
+    'GET',
+    undefined,
+    'Bearer ' + token,
+  )
+  const sessionSeconds = Math.ceil(sessionExpires - Date.now() / 1000)
+  if (!me.email || !(sessionSeconds > 0))
+    throw Object.assign(Error('Sign in required'), { status: 401 })
+  return { ...me, sessionSeconds, sessionTag: sessionTag(token) }
+}
 export async function POST(request) {
   const origin = request.headers.get('origin')
   const expected =
@@ -46,10 +58,17 @@ export async function POST(request) {
   )
     return Response.json({ error: 'Invalid request' }, { status: 400 })
   const { name, args = {} } = body
+  if (name === 'guest')
+    return Response.json({ error: 'SIGN_IN_REQUIRED' }, { status: 401 })
   const token = request.cookies.get(cookie)?.value
   const tag = request.headers.get('x-twiggy-session')
+  const opening = name === 'session' && !tag
+  if (opening && !token) return Response.json(null)
   if (
-    (token && (name !== 'me' || tag) && tag !== sessionTag(token)) ||
+    (token &&
+      !opening &&
+      (name !== 'me' || tag) &&
+      tag !== sessionTag(token)) ||
     (!token && tag)
   ) {
     return Response.json({ error: 'SESSION_CHANGED' }, { status: 409 })
@@ -57,12 +76,9 @@ export async function POST(request) {
   const auth = token ? 'Bearer ' + token : ''
   let client
   try {
-    if (['signup', 'login', 'guest'].includes(name)) {
+    if (name === 'signup' || name === 'login') {
       const { keepGuestChats = false, ...fields } = args
-      if (
-        typeof keepGuestChats !== 'boolean' ||
-        (keepGuestChats && (!token || name === 'guest'))
-      )
+      if (typeof keepGuestChats !== 'boolean' || (keepGuestChats && !token))
         return Response.json(
           { error: 'Invalid guest session' },
           { status: 400 },
@@ -73,13 +89,13 @@ export async function POST(request) {
         fields,
         keepGuestChats ? auth : '',
       )
-      const me = await rest('/api/me', 'GET', undefined, 'Bearer ' + data.token)
+      const me = await account(data.token)
       if (token && !keepGuestChats) await rest('/api/logout', 'POST', {}, auth)
-      const response = NextResponse.json({
-        ...me,
-        sessionTag: sessionTag(data.token),
+      const response = NextResponse.json(me)
+      response.cookies.set(cookie, data.token, {
+        ...options,
+        maxAge: Math.min(options.maxAge, me.sessionSeconds),
       })
-      response.cookies.set(cookie, data.token, options)
       return response
     }
     if (name === 'logout') {
@@ -89,10 +105,9 @@ export async function POST(request) {
       return response
     }
     if (!token) return Response.json({ error: 'Unauthorized' }, { status: 401 })
-    if (name === 'me') {
-      const me = await rest('/api/me', 'GET', undefined, auth)
-      return Response.json({ ...me, sessionTag: sessionTag(token) })
-    }
+    if (opening || name === 'me') return Response.json(await account(token))
+    if (name === 'checkSession')
+      return Response.json(await rest('/api/session', 'GET', undefined, auth))
     const chatRoute = chatRoutes.get(name)
     if (chatRoute)
       return Response.json(
@@ -129,6 +144,9 @@ export async function POST(request) {
     if (name === 'quantity')
       return Response.json(await rest('/api/cart', 'PATCH', args, auth))
     if (name === 'turn' || name === 'discover') {
+      // A matching tab tag isn't authentication. Check the live account before
+      // starting a stream, including turns that need no menu or tool calls.
+      await rest('/api/session', 'GET', undefined, auth)
       const stream = new ReadableStream({
         async start(controller) {
           const send = (row) =>
@@ -204,6 +222,12 @@ export async function POST(request) {
     client = await connect(auth, true)
     return Response.json(await invoke(client, name, args))
   } catch (error) {
+    if (error.status === 403 && error.message.includes('SIGN_IN_REQUIRED')) {
+      // Pre-upgrade guest cookies can import their own history after login.
+      // Never return a guest profile, chat, cart or usable web session.
+      if (opening) return Response.json({ legacyTag: sessionTag(token) })
+      return Response.json({ error: 'SIGN_IN_REQUIRED' }, { status: 401 })
+    }
     if (error.status === 401) {
       const signingIn = name === 'login'
       const response = NextResponse.json(

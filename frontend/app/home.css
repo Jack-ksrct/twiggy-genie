@@ -1,0 +1,204 @@
+.home {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background:
+    radial-gradient(ellipse at 24% 36%, #fff3d7, transparent 52%), #fcf8ef;
+}
+.homeBar,
+.homeGrid {
+  width: min(89%, 1160px);
+  margin-inline: auto;
+}
+.homeBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 20px 0;
+  border-bottom: 1px solid #eadfcd;
+}
+.homeBar small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--leaf);
+}
+.homeGrid {
+  display: grid;
+  flex: 1;
+  grid-template-columns: 1.1fr minmax(370px, 0.9fr);
+  gap: 6%;
+  align-items: center;
+  max-width: 1060px;
+  padding: 42px 0 70px;
+}
+.homeIntro {
+  text-align: center;
+}
+.welcomeArt {
+  position: relative;
+  width: min(100%, 405px, 54vh);
+  aspect-ratio: 420 / 245;
+  margin: 0 auto 20px;
+}
+.welcomeArt svg {
+  display: block;
+}
+.welcomeArt svg + svg {
+  position: absolute;
+  inset: 2% 0;
+  height: 96%;
+}
+.homeIntro h1 {
+  font-size: clamp(48px, 5.3vw, 77px);
+  line-height: 1;
+  margin: 0 0 18px;
+}
+.homeIntro p {
+  margin: auto;
+  max-width: 415px;
+  text-wrap: balance;
+  font-size: 17px;
+}
+.homeCard {
+  padding: clamp(25px, 3.3vw, 44px);
+  border-radius: 26px;
+  border: 1px solid #eaddcc;
+  background: var(--paper);
+  box-shadow:
+    0 20px 60px #7c482011,
+    0 4px 8px #7c482006;
+}
+.homeCard h2 {
+  font: bold clamp(28px, 2.6vw, 36px)/1.12 var(--serif);
+  letter-spacing: -0.045em;
+}
+.homeCard p {
+  margin-top: 9px;
+  font-size: 15px;
+  text-wrap: pretty;
+}
+.homeCard form {
+  margin-top: 25px;
+}
+.homeCard label {
+  font-size: 14px;
+}
+.homeCard label span {
+  font-weight: 400;
+  color: var(--muted);
+}
+.homeCard input:not([type='checkbox']),
+.homeCard select {
+  width: 100%;
+  min-width: 0;
+  height: 47px;
+  border-radius: 11px;
+  border: 1px solid #ddcfbf;
+  padding: 0 12px;
+  font-size: 16px;
+  background: #fff;
+}
+.homeCard :is(input, select):focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.homeCard .passwordField {
+  position: relative;
+}
+.homeCard .passwordField input:not([type='checkbox']) {
+  padding-right: 47px;
+}
+.passwordField button {
+  position: absolute;
+  right: 0;
+  top: 0;
+  width: 46px;
+  height: 100%;
+  color: var(--muted);
+}
+.homePair {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.homeCard [role='alert'] {
+  color: #a32816;
+}
+.homeCard .primary {
+  margin-top: 24px;
+  min-height: 48px;
+  gap: 10px;
+}
+.homeSwitch {
+  border-top: 1px solid var(--line);
+  margin-top: 24px;
+  padding-top: 16px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 14px;
+}
+.homeSwitch button {
+  font-weight: 650;
+  color: var(--accent);
+  min-height: 38px;
+}
+.homeSwitch button:hover {
+  text-decoration: underline;
+}
+@media (max-width: 800px) {
+  .homeBar {
+    width: 90%;
+    padding: 12px 0;
+  }
+  .homeBar small {
+    font-size: 12px;
+  }
+  .homeGrid {
+    width: min(92%, 455px);
+    grid-template-columns: minmax(0, 1fr);
+    align-content: center;
+    gap: 22px;
+    padding: 20px 0 32px;
+  }
+  .welcomeArt {
+    margin-bottom: 6px;
+    width: clamp(144px, 25vh, 220px);
+  }
+  .homeIntro h1 {
+    font-size: clamp(30px, 7.8vw, 39px);
+    margin: 0;
+  }
+  .homeIntro h1 br,
+  .homeIntro p {
+    display: none;
+  }
+  .homeCard {
+    padding: 24px;
+    border-radius: 20px;
+  }
+  .homeCard p {
+    font-size: 14px;
+  }
+  .homeCard form {
+    margin-top: 18px;
+  }
+  .homeSwitch {
+    margin-top: 18px;
+    padding-top: 12px;
+  }
+}
+@media (max-width: 410px) {
+  .homeCard {
+    padding: 21px 18px 14px;
+  }
+  .homePair {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  .homePair label {
+    margin-bottom: 0;
+  }
+}

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { spawnSync } from 'node:child_process'
@@ -415,39 +416,56 @@ const origin = 'http://127.0.0.1:8080'
 const secure = process.env.COOKIE_SECURE === '1'
 const browserOrigin = secure ? 'https://127.0.0.1:8080' : origin
 
-test('two tabs opening after logout share one new guest session', async () => {
-  let queue = Promise.resolve(),
-    guests = 0,
-    session
-  const locks = {
-    request: (name, fn) => {
-      assert.equal(name, 'twiggy-session')
-      queue = queue.then(fn)
-      return queue
-    },
-  }
+test('opening the home page never creates a guest and only restores a signed-in user', async () => {
   const request = async (_, name) => {
-    if (name === 'me') {
-      if (!session) throw Error('Unauthorized')
-      return session
-    }
-    assert.equal(name, 'guest')
-    session = { sessionTag: 'guest-' + ++guests }
-    return session
+    assert.equal(name, 'session')
+    throw Error('Unauthorized')
   }
-  const [a, b] = await Promise.all([
-    openSession(locks, request),
-    openSession(locks, request),
-  ])
-  assert.deepEqual(a, b)
-  assert.equal(guests, 1)
+  assert.deepEqual(
+    await Promise.all([openSession(request), openSession(request)]),
+    [null, null],
+  )
+  assert.equal(await openSession(async () => null), null)
+  assert.equal(
+    await openSession(async () => ({
+      sessionTag: 'old',
+      email: null,
+      sessionSeconds: 60,
+    })),
+    null,
+  )
+  assert.deepEqual(
+    await openSession(async () => ({ legacyTag: 'old', profile: {} })),
+    { legacyTag: 'old' },
+  )
+  const me = {
+    sessionTag: 'current',
+    email: 'user@example.test',
+    sessionSeconds: 60,
+  }
+  assert.deepEqual(await openSession(async () => me), me)
+  assert.equal(
+    await openSession(async () => ({ ...me, sessionSeconds: 0 })),
+    null,
+  )
   await assert.rejects(
-    openSession(undefined, async () => {
+    openSession(async () => {
       throw Error('Offline')
     }),
     /Offline/,
   )
 })
+
+function register(profile) {
+  return send({
+    name: 'signup',
+    args: {
+      email: randomUUID() + '@example.test',
+      password: randomUUID(),
+      profile,
+    },
+  })
+}
 
 function send(body, headers = {}) {
   return fetch(origin + '/api/genie', {
@@ -462,7 +480,7 @@ function send(body, headers = {}) {
   })
 }
 
-test('the application page is private and cannot be framed', async () => {
+test('the public home page shows sign-in without a chat screen and cannot be framed', async () => {
   const res = await fetch(origin)
   assert.equal(res.status, 200)
   assert.equal(res.headers.get('x-content-type-options'), 'nosniff')
@@ -479,6 +497,10 @@ test('the application page is private and cannot be framed', async () => {
     /frame-ancestors 'none'/,
   )
   assert.equal(res.headers.get('x-powered-by'), null)
+  const html = await res.text()
+  assert.match(html, /Sign in to Genie/)
+  assert.match(html, /Create account/)
+  assert.doesNotMatch(html, /Genie chat|class="composer"|New chat|Your cart/)
 })
 
 test('the browser policy uses fresh nonces for the app scripts', async () => {
@@ -495,10 +517,33 @@ test('the browser policy uses fresh nonces for the app scripts', async () => {
   assert.equal(nonces.size, 2)
 })
 
-test('web state requires an authenticated session', async () => {
-  const response = await send({ name: 'me' })
-  assert.equal(response.status, 401)
-  assert.match(response.headers.get('cache-control'), /no-store/)
+test('anonymous browser requests cannot create guests, use Genie or access account data', async () => {
+  const session = await send({ name: 'session' })
+  assert.equal(session.status, 200)
+  assert.equal(await session.json(), null)
+  assert.equal(session.headers.has('set-cookie'), false)
+  for (const name of [
+    'guest',
+    'me',
+    'checkSession',
+    'turn',
+    'discover',
+    'listChats',
+    'readChat',
+    'appendChat',
+    'deleteChat',
+    'view_cart',
+    'profile',
+    'confirm',
+  ]) {
+    const response = await send({
+      name,
+      args: { city: 'Delhi', diet: 'veg', version: 0, text: 'vegan' },
+    })
+    assert.equal(response.status, 401, name)
+    assert.match(response.headers.get('cache-control'), /no-store/)
+    assert.equal(response.headers.has('set-cookie'), false)
+  }
 })
 
 test('the web API requires same-origin JSON requests', async () => {
@@ -538,11 +583,8 @@ test('oversized web requests are refused before processing', async () => {
   assert.equal(response.status, 413)
 })
 
-test('a guest session remains server-managed and is revoked at logout', async () => {
-  const response = await send({
-    name: 'guest',
-    args: { city: 'Pune', diet: 'veg' },
-  })
+test('a signed-in session remains server-managed and is revoked at logout', async () => {
+  const response = await register({ city: 'Pune', diet: 'veg' })
   assert.equal(response.status, 200)
   const account = await response.json()
   assert.equal(account.token, undefined)
@@ -559,16 +601,27 @@ test('a guest session remains server-managed and is revoked at logout', async ()
     'x-twiggy-session': account.sessionTag,
   }
   assert.equal((await send({ name: 'me' }, auth)).status, 200)
+  const restored = await (
+    await send({ name: 'session' }, { cookie: auth.cookie })
+  ).json()
+  assert.equal(restored.email, account.email)
+  assert.ok(restored.sessionSeconds > 0 && restored.sessionSeconds <= 43200)
+  assert.equal((await send({ name: 'checkSession' }, auth)).status, 200)
   assert.equal((await send({ name: 'logout' }, auth)).status, 200)
   assert.equal((await send({ name: 'me' }, auth)).status, 401)
+  for (const name of ['turn', 'discover', 'listChats', 'checkSession']) {
+    const stale = await send(
+      { name, args: { text: 'vegan', version: 0 } },
+      auth,
+    )
+    assert.equal(stale.status, 401, name)
+    assert.doesNotMatch(stale.headers.get('content-type'), /ndjson/)
+  }
 })
 
-test('web changes need the matching tab and the private guest route stays private', async () => {
+test('web changes need the matching tab and guest registration is gone', async () => {
   assert.equal((await fetch(origin + '/api/guest')).status, 404)
-  const res = await send({
-    name: 'guest',
-    args: { city: 'Delhi', diet: 'veg' },
-  })
+  const res = await register({ city: 'Delhi', diet: 'veg' })
   const cookie = res.headers.get('set-cookie').split(';')[0]
   const { sessionTag } = await res.json()
   const auth = { cookie, 'x-twiggy-session': sessionTag }
@@ -607,10 +660,7 @@ test('the preferences form retains dietary restrictions from chat and profile', 
 })
 
 test('a stale restaurant switch, edit or reset cannot overwrite updated preferences', async () => {
-  const res = await send({
-    name: 'guest',
-    args: { city: 'Delhi', diet: 'veg' },
-  })
+  const res = await register({ city: 'Delhi', diet: 'veg' })
   const cookie = res.headers.get('set-cookie').split(';')[0]
   const { sessionTag, cart, profile } = await res.json()
   const auth = { cookie, 'x-twiggy-session': sessionTag }
@@ -849,10 +899,7 @@ test('late status replies cannot undo delivery, cancellation or another order', 
 })
 
 test('old tab cannot add, preview, clear filters or change search after profile save', async () => {
-  const res = await send({
-    name: 'guest',
-    args: { city: 'Chennai', diet: 'all', budget: 5000 },
-  })
+  const res = await register({ city: 'Chennai', diet: 'all', budget: 5000 })
   const cookie = res.headers.get('set-cookie').split(';')[0]
   const { sessionTag, cart, profile } = await res.json()
   const auth = { cookie, 'x-twiggy-session': sessionTag }

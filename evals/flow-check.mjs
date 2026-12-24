@@ -1,26 +1,22 @@
+import { login } from './eval-controls.mjs'
 // Real Qwen and MCP, isolated database, fixed 19:00 restaurant clock.
 import assert from 'node:assert/strict'
-import { runTurn, invoke, refreshDish } from '../frontend/app/api/genie/planner.mjs'
+import {
+  runTurn,
+  invoke,
+  refreshDish,
+} from '../frontend/app/api/genie/planner.mjs'
 import { rest, connect } from '../frontend/app/api/genie/client.mjs'
 import { line } from '../frontend/app/agent.mjs'
 
 if (process.env.TWIGGY_API !== 'http://127.0.0.1:8011')
   throw Error('Use only the isolated evaluation API')
-const auth =
-  'Bearer ' +
-  (
-    await rest(
-      '/api/guest',
-      'POST',
-      {
-        city: 'Chennai',
-        budget: 5000,
-        diet: 'all',
-        allergens: [],
-      },
-      '',
-    )
-  ).token
+const auth = await login({
+  city: 'Chennai',
+  budget: 5000,
+  diet: 'all',
+  allergens: [],
+})
 const state = () => rest('/api/me', 'GET', undefined, auth)
 const client = await connect(auth, true)
 try {
@@ -223,18 +219,13 @@ try {
   const fresh = await state()
   assert.deepEqual(fresh.cart.items, [])
   assert.equal(fresh.orders.length, 2)
-  const other = await rest(
-    '/api/guest',
-    'POST',
-    {
-      city: 'Chennai',
-      budget: 5000,
-      diet: 'all',
-      allergens: [],
-    },
-    '',
-  )
-  const isolated = await runTurn('Bearer ' + other.token, 'order my usual')
+  const other = await login({
+    city: 'Chennai',
+    budget: 5000,
+    diet: 'all',
+    allergens: [],
+  })
+  const isolated = await runTurn(other, 'order my usual')
   assert.equal(isolated.kind, 'clarify')
   assert.equal(isolated.picks, undefined)
   console.log(
@@ -246,21 +237,12 @@ try {
     servings: 1,
     version: 0,
   }
-  const bengaluru =
-    'Bearer ' +
-    (
-      await rest(
-        '/api/guest',
-        'POST',
-        {
-          city: 'Bengaluru',
-          diet: 'veg',
-          budget: 500,
-          allergens: [],
-        },
-        '',
-      )
-    ).token
+  const bengaluru = await login({
+    city: 'Bengaluru',
+    diet: 'veg',
+    budget: 500,
+    allergens: [],
+  })
   const old = await refreshDish(bengaluru, { ...bhaji, total_paise: 1 })
   assert.equal(old.picks[0].r.open_hours, '10:00-23:00')
   assert.deepEqual(

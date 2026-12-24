@@ -1,5 +1,6 @@
 import json
 import os
+from uuid import uuid4
 
 if os.environ.get("DATABASE_URL"):
     raise RuntimeError(
@@ -22,7 +23,16 @@ client = TestClient(api.app)
 
 def login(**kwargs):
     profile = dict(city="Bengaluru", diet="veg", lat=13.04221, lng=77.61355)
-    response = client.post("/api/guest", json=profile | kwargs)
+    response = client.post(
+        "/api/signup",
+        json={
+            "email": f"{uuid4()}@example.test",
+            "password": str(uuid4()),
+            "profile": profile | kwargs,
+        },
+    )
+    if response.status_code != 200:
+        raise AssertionError(response.text)
     return {"Authorization": "Bearer " + response.json()["token"]}
 
 

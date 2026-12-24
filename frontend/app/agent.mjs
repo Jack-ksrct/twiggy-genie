@@ -185,9 +185,8 @@ export async function api(sessionTag, name, args, onRow) {
   if (!response.ok) {
     const error = (await response.json().catch(() => null))?.error
     if (
-      sessionTag &&
-      (error === 'SESSION_CHANGED' ||
-        (response.status === 401 && name !== 'login'))
+      error === 'SESSION_CHANGED' ||
+      (sessionTag && response.status === 401 && name !== 'login')
     )
       window.location.reload()
     throw Error(
@@ -215,18 +214,16 @@ export async function api(sessionTag, name, args, onRow) {
   }
 }
 
-export function openSession(locks, request = api) {
-  // Tabs on the same origin share one cookie. Re-check it inside the lock
-  // before creating a guest, including immediately after sign-out.
-  const restore = async () => {
-    try {
-      return await request('', 'me')
-    } catch (error) {
-      if (!/Unauthorized|expired token/.test(error.message)) throw error
-      return request('', 'guest', defaults)
-    }
+export async function openSession(request = api) {
+  try {
+    const me = await request('', 'session')
+    if (me?.legacyTag) return { legacyTag: me.legacyTag }
+    return me?.email && me.sessionTag && me.sessionSeconds > 0 ? me : null
+  } catch (error) {
+    if (!/Unauthorized|expired token|SIGN_IN_REQUIRED/.test(error.message))
+      throw error
+    return null
   }
-  return locks ? locks.request('twiggy-session', restore) : restore()
 }
 
 const exclusions = {

@@ -64,11 +64,6 @@ def provision(profile: Profile):
     return store.create(profile, audience="mcp")
 
 
-@app.post("/api/guest")
-def web_guest(profile: Profile):
-    return store.create(profile)
-
-
 Bearer = Annotated[HTTPAuthorizationCredentials, Depends(HTTPBearer())]
 
 
@@ -77,7 +72,7 @@ def previous_guest(
         HTTPAuthorizationCredentials | None, Depends(HTTPBearer(auto_error=False))
     ],
 ):
-    # The private web adapter sends its current cookie only on explicit opt-in.
+    # A pre-upgrade guest cookie can only be consumed on explicit opt-in.
     return auth.credentials if auth else None
 
 
@@ -112,6 +107,14 @@ def current(auth: Bearer):
 web_session = Depends(current, scope="function")
 
 
+@app.get("/api/session")
+def check_session(auth: Bearer):
+    """Validate the web identity before starting a response stream or model work."""
+    with store.database().connection() as db:
+        store.owner_for(db, auth.credentials)
+    return {"ok": True}
+
+
 @app.get("/api/me")
 def me(s=web_session):
     orders = [
@@ -127,6 +130,7 @@ def me(s=web_session):
     return {
         "profile": s.base,
         "email": s.email,
+        "sessionExpires": s.expires,
         "limits": s.limits,
         "cart": snapshot(s, s.cart),
         **({"basket": basket_snapshot(s)} if s.drafts else {}),

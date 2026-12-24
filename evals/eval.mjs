@@ -3,7 +3,7 @@ import { performance } from 'node:perf_hooks'
 import { runTurn, invoke } from '../frontend/app/api/genie/planner.mjs'
 import { rest, connect } from '../frontend/app/api/genie/client.mjs'
 import { verifyConflict, restrictions, minutes } from './verify-conflict.mjs'
-import { checkControls, tryFollowUp } from './eval-controls.mjs'
+import { checkControls, tryFollowUp, login } from './eval-controls.mjs'
 if (process.env.TWIGGY_API !== 'http://127.0.0.1:8011')
   throw Error('Set TWIGGY_API to the isolated eval server')
 const load = async (file) =>
@@ -33,8 +33,7 @@ for (const { id, profile, text, expect: e } of intents) {
     verifiedConflict = false,
     message
   try {
-    const auth =
-      'Bearer ' + (await rest('/api/guest', 'POST', profile, '')).token
+    const auth = await login(profile)
     const r = await runTurn(auth, text)
     ;({ trace, kind, plan, message } = r)
     const me = await rest('/api/me', 'GET', undefined, auth)

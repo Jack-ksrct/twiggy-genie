@@ -165,6 +165,8 @@ def keep_guest_chats(db, owner, guest):
 
 
 def create(profile, email=None, password=None, *, audience="web", guest=None):
+    if audience == "web" and not (email and password):
+        raise HTTPException(403, "SIGN_IN_REQUIRED")
     owner = token_urlsafe(20)
     clean(profile)
     password_hash = None
@@ -221,6 +223,7 @@ class Session:
     version: int
     quote: dict | None
     drafts: dict = field(default_factory=dict)
+    expires: float = 0
 
     @property
     def profile(self):
@@ -235,22 +238,32 @@ class Session:
         return p
 
 
-def owner_for(db, token, audience="web"):
+def session_for(db, token, audience="web"):
     if not token.startswith(audience + "_"):
         raise HTTPException(401, "Invalid or expired token")
     row = db.execute(
-        "select owner from tokens where digest=%s and expires>clock_timestamp() for share",
+        """select t.owner, t.expires, a.email is not null
+           from tokens t join accounts a on a.id=t.owner
+           where t.digest=%s and t.expires>clock_timestamp() for share of t""",
         (digest(token),),
     ).fetchone()
     if not row:
         raise HTTPException(401, "Invalid or expired token")
-    return row[0]
+    # Old guest tokens are still eligible for one-time history import at login.
+    # They cannot authorize a web request, even during the upgrade window.
+    if audience == "web" and not row[2]:
+        raise HTTPException(403, "SIGN_IN_REQUIRED")
+    return row[0], row[1].timestamp()
+
+
+def owner_for(db, token, audience="web"):
+    return session_for(db, token, audience)[0]
 
 
 @contextmanager
 def transaction(token, audience="web"):
     with database().connection() as db:
-        owner = owner_for(db, token, audience)
+        owner, expires = session_for(db, token, audience)
         email, profile, limits, cart, version, quote, drafts, line_order = db.execute(
             """select email,profile,constraints_json,cart,version,active_quote,
                       saved_drafts,cart_line_order from accounts where id=%s for update""",
@@ -280,7 +293,16 @@ def transaction(token, audience="web"):
                 )
             }
         s = Session(
-            db, owner, email, Profile(**profile), limits, cart, version, quote, drafts
+            db,
+            owner,
+            email,
+            Profile(**profile),
+            limits,
+            cart,
+            version,
+            quote,
+            drafts,
+            expires,
         )
         yield s
         db.execute(
