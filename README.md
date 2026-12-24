@@ -1,6 +1,6 @@
 # Twiggy Genie
 
-[Live demo](https://twiggy-genie-steel.vercel.app/) · [MCP setup](#external-mcp-client) · [Architecture](ARCHITECTURE.md) · [Security](SECURITY.md) · [Linux checks](https://github.com/Jack-ksrct/twiggy-genie/actions/workflows/linux.yml)
+[Live demo](https://twiggy-genie-steel.vercel.app/) · [MCP setup](#external-mcp-client) · [Evaluation results](#evaluation-results) · [Architecture](ARCHITECTURE.md) · [Security](SECURITY.md) · [Linux checks](https://github.com/Jack-ksrct/twiggy-genie/actions/workflows/linux.yml)
 
 Order a simulated meal through chat or a Streamable HTTP MCP client. The app uses Next.js, FastAPI, PostgreSQL, the official MCP Python and TypeScript SDKs and locally hosted Qwen2.5-1.5B-Instruct. No payment is collected and no restaurant receives orders.
 
@@ -89,31 +89,66 @@ Create a fresh simulation-only identity. The four-field example works without co
 
 ```powershell
 $base = 'https://twiggy-genie-steel.vercel.app' # For local testing use http://127.0.0.1:8080
-$body = '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+$body = '{"diet":"veg","allergens":[],"city":"Bengaluru","budget":1000}'
 $session = Invoke-RestMethod -Method Post -Uri "$base/api/eval/token" -ContentType application/json -Body $body
 ```
 
 Configure Streamable HTTP at `$base/mcp` with the header `Authorization: Bearer <value of $session.token>`. Tokens expire after 12 hours. Never commit one. Supported diets are `veg`, `jain`, `eggetarian`, `nonveg` and `all`. All eight tools have input and output schemas.
 
-Browser sessions and external MCP tokens are separate. After upgrading from an earlier version, reload your browser and sign in again. Issue a new evaluation token for each external test identity. Registered accounts and order history persist. Use demo data only.
+Each token request creates an isolated test account. Browser sessions use separate credentials. The official MCP Inspector CLI 2.20.0 discovered all eight typed tools on the hosted endpoint and verified an empty cart for a fresh account.
 
-- search_restaurants and get_menu find eligible options. Set explain_servings on search_restaurants to an integer from 1 to 99 for citywide estimates of the lowest total, fastest option within budget and cheapest option within the requested time. The estimates use equal servings of one eligible dish, independent of the cart and any restaurant search terms. No cart changes occur.
-- Set `include_upcoming` on `search_restaurants` to request a separate `upcoming` object during citywide closures. It contains the next opening time in ISO 8601 and menus for browsing. The live `restaurants` list stays empty. The API checks current availability on cart edits and checkout.
-- `add_to_cart` and `view_cart` manage the bill. The web app sends the cart version, restaurant, dish and new quantity to authenticated `PATCH /api/cart`. Zero removes that dish. Whole-cart replacements and swaps use `PUT /api/cart`. For combined checkout, pass `grouped: true` to `add_to_cart`, `view_cart` and `preview_order`. The default preserves single-kitchen behavior for older clients.
-- External clients can pass the latest cart `version` to `add_to_cart` and `preview_order` to reject a stale change. The web app supplies it automatically.
-- preview_order creates a confirmation_id. Ask the customer before calling place_order with that ID. An external evaluation host attests consent through this call. If second_confirmation is true, ask again and retry with high_value_approved=true. The web client records approval separately.
-- track_order and cancel_order take order_id.
+To repeat this check in MCP Inspector, select **Streamable HTTP**, enter the endpoint above, add the authorization header and connect. Run **List Tools** and call `view_cart` with `{}`.
 
-Run `node tests/node/mcp-smoke.mjs` against the default local API during Mumbai restaurant hours or set TWIGGY_API to your gateway origin. This real SDK client uses two identities and cancels one simulated order.
+- `search_restaurants` and `get_menu` find eligible options. Set `explain_servings` on `search_restaurants` to an integer from 1 to 99 for citywide estimates of the lowest total, fastest option within budget and cheapest option within the requested time. Estimates use equal servings of one eligible dish, independent of the cart and restaurant search terms.
+- Set `include_upcoming` on `search_restaurants` to get the next opening time and menus for browsing when all kitchens in the city are closed. The live `restaurants` list stays empty. The API checks current availability on cart edits and checkout.
+- `add_to_cart` adds servings and `view_cart` shows the full bill. In the web app, `PATCH /api/cart` updates a specific quantity. Zero removes that dish. Whole-cart replacements and swaps use `PUT /api/cart`.
+- External clients can pass the latest cart `version` to `add_to_cart` and `preview_order` to reject stale changes. The web app supplies it automatically.
+- `preview_order` returns the itemized bill and a `confirmation_id` valid for 180 seconds. Show the bill and wait for explicit approval before calling `place_order` with that ID. An external host attests consent through this call. If `second_confirmation` is true, ask again and retry with `high_value_approved=true` only after the second approval. The web client records approval separately.
+- `track_order` and `cancel_order` take `order_id`. Each applies to the whole order.
+
+### Two restaurants in one MCP checkout
+
+Pass `grouped: true` when adding the second restaurant. Without that opt-in, the server rejects the second restaurant and keeps the existing cart unchanged. Once the cart spans multiple kitchens, later additions, cart reads and previews include every kitchen automatically, even if a client sends the default `grouped: false`. After checkout, a fresh cart starts with the single-restaurant default.
+
+Try these calls with the Bengaluru profile above while both kitchens are open, from 10 AM until 11 PM IST.
+
+| Tool | Arguments | Expected result |
+|---|---|---|
+| `add_to_cart` | `{"restaurant_id":"R001","dish_id":"D0001","quantity":1}` | Mysore Masala Dosa, ₹380.15 delivered |
+| `add_to_cart` | `{"restaurant_id":"R007","dish_id":"D0151","quantity":1,"grouped":true}` | Rasmalai added, two deliveries |
+| `view_cart` | `{}` | Two dishes, ₹491 food, ₹24.55 tax and ₹40 delivery |
+| `preview_order` | `{}` | The same two dishes and a total of ₹555.55 |
+
+The budget and the ₹2,000 second-confirmation threshold apply to the combined total. Each kitchen has its own ETA. The order tracks the latest arrival. An edit invalidates the quote. If a kitchen closes or the bill changes, review availability and get a fresh preview before asking for approval again. Repeating a successful placement with the same ID returns the existing order.
+
+The [SDK smoke test](tests/node/mcp-smoke.mjs) checks account isolation, single and combined carts, stale previews, retries, tracking and cancellation. It creates temporary identities and cancels its simulated orders. Run `node tests/node/mcp-smoke.mjs` during Mumbai restaurant hours. For the hosted demo, set `TWIGGY_API` to `https://twiggy-genie-steel.vercel.app` in that shell. The local evaluation below uses a fixed time so checkout can run outside opening hours.
+
+## Evaluation results
+
+[Linux verification run 51553961764](https://github.com/Jack-ksrct/twiggy-genie/actions/runs/51553961764) tested [d422a5f](https://github.com/Jack-ksrct/twiggy-genie/commit/d422a5f6838b8c6365d7cf19d05263145c9cde68) in the production container with one CPU, 2 GiB of memory and isolated PostgreSQL databases. The startup, web, MCP and graceful shutdown checks passed. The MCP regression added a second restaurant with grouping enabled, omitted the flag on preview, then checked the full bill again after a quantity edit.
+
+| Check | Result |
+|---|---:|
+| Backend regression tests | 66/66 |
+| JavaScript tests | 40/40 |
+| Delayed startup test | 1/1 |
+| Original task success | 33/40 (82.5%) |
+| Remaining requests with verified catalog conflicts | 7/7 |
+| Separate simulated checkouts after explicit changes | 7/7 |
+| Detected constraint violations | 0 |
+| Mean MCP calls per original intent | 8.97 |
+| Mean latency per original intent | 4,569.88 ms |
+| Local model calls | 34 |
+| External inference cost | $0 |
+
+The original score counts all 40 requests. The seven follow-up checkouts and two extra controls are scored separately. Mean tool calls exclude REST calls and the deliberate attempt to order before approval. Timing includes account setup and verification. These single-user container measurements vary by host. External inference cost excludes compute and electricity. The [earlier local baseline](reports/eval-results.json) contains per-intent traces for comparison.
 
 ## Reproduce the evaluation
-
-**Current release.** The [Linux run for 13e6f08](https://github.com/Jack-ksrct/twiggy-genie/actions/runs/51401377297) passed 60 backend tests, 38 JavaScript checks, the delayed-start regression and graceful container shutdown. It tested live hours, old menu lookups, duplicate dish names, price recalculation, Tanglish, account-specific suggestions and the public MCP contract. The 40 original intents produced **33 passes (82.5%)**, seven independently verified catalog conflicts and **zero detected constraint violations**. All seven separate follow-up simulations succeeded. Means were 8.97 MCP calls and 4,266.02 ms per original intent. The local model ran 34 times, with $0 in external inference charges. This single-user container run does not predict hidden tests.
 
 Keep the model running. From a second PowerShell 7 terminal run the following against the local dedicated databases.
 
 ```powershell
-& .venv/Scripts/python.exe -m unittest
+& .venv/Scripts/python.exe -m unittest discover -s tests/python -t .
 ./evaluate.ps1
 node --test tests/node/security.test.mjs
 node tests/node/web-smoke.mjs
@@ -122,25 +157,6 @@ node tests/node/web-smoke.mjs
 Each local evaluation writes `reports/latest.json`. Git ignores this file so rerunning the suite preserves the [published baseline](reports/eval-results.json). Set `EVAL_REPORT` to choose a different output file.
 
 The evaluation starts its own server on port 8011 with a fixed restaurant clock at 19:00 IST, a separate twiggy_eval database, real quote expiry and the original 40 requests. It uses the same planner and MCP transport as the web app. The test harness simulates consent for qualifying previews. It checks the stored cart, requested dish and quantity where applicable, profile and request constraints, and premature checkout. This is an application-level run. Browser rendering and the UI-only follow-up handlers are outside the intent suite. The web smoke test creates a synthetic account in the running app.
-
-| Local baseline before the Tanglish release | Result |
-|---|---:|
-| Backend tests | 59/59 |
-| Gateway, session and input checks | 33/33 |
-| Original task success | 33/40 (82.5%) |
-| Remaining requests with catalog conflicts verified separately | 7/7 |
-| Simulated checkouts after explicit changes | 7/7 |
-| Detected constraint violations | 0 |
-| Mean MCP calls per intent | 8.97 |
-| Mean latency | 2,724 ms |
-| Local model calls | 34 |
-| External inference cost | $0 |
-
-[Per-intent results](reports/eval-results.json) include all failures, tool names, model plans and elapsed times. Mean calls exclude the deliberate negative checkout probe and REST calls. Latency includes account setup and verification. Cost excludes hardware and electricity. Six ambiguous turns used deterministic clarification. Follow-up simulations and two additional controls are excluded from the original task score, call counts and timing.
-
-The [Linux release run](https://github.com/Jack-ksrct/twiggy-genie/actions/runs/51395921012) for [be273af](https://github.com/Jack-ksrct/twiggy-genie/commit/be273affab8c33eda46ca8017c1d308acea654f9) passed 59 backend tests, 36 JavaScript checks and a delayed-start test. It reproduced 33 original passes, seven verified conflicts, seven successful follow-up simulations and zero detected violations. The run averaged 8.97 MCP calls and 2,719.13 ms per original intent. It used 34 local model calls and $0 in external inference charges. These are single-user measurements with one CPU and a 2 GiB container limit. The linked per-intent JSON above is the local baseline.
-
-The [main branch rerun](https://github.com/Jack-ksrct/twiggy-genie/actions/runs/51396872494) on the same code reproduced the test counts and scores. Its mean latency was 5,258.38 ms per intent. Host performance varies. Neither timing measures the public website under load.
 
 The web and multi-turn tests also cover Tanglish, ranking by order history, current allergen checks, explicit repeat requests, cancelled orders and user isolation. They run separately from the original 40 intents.
 
