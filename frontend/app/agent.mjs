@@ -121,10 +121,12 @@ export function withQuantity(items, dish, quantity, adding = false) {
 
 // A tap on a saved menu can add only the exact, freshly validated offer.
 export function matchingOffer(picks, offer) {
-  if (!offer.previousPrice || picks?.length !== 1) return null
-  const [d] = picks
-  return (!offer.id || offer.id === d.id) &&
-    d.name === offer.name &&
+  if (!offer.previousPrice || !picks?.length) return null
+  // A live preview has a dish ID. Older transcripts have only display text.
+  const candidates = offer.id ? picks.filter((d) => d.id === offer.id) : picks
+  if (candidates.length !== 1) return null
+  const [d] = candidates
+  return d.name === offer.name &&
     d.r.name === offer.restaurant &&
     d.servings === offer.servings &&
     money(d.total_paise) === offer.previousPrice

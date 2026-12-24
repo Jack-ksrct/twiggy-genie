@@ -1393,7 +1393,13 @@ export default function Page() {
     [IndianRupee, 'Under ₹500', 'Meals under ₹500'],
     [Timer, 'Within 45 min', 'Food within 45 minutes'],
     [Leaf, 'Mild dishes', 'Show me mild food'],
-    ...(count ? [[ShoppingBag, 'Review order', 'Review order']] : []),
+    ...(count
+      ? [
+          [ShoppingBag, 'Review order', 'Review order'],
+          [Soup, 'Other restaurants', 'Show me another restaurant'],
+        ]
+      : []),
+    ...(orders.length ? [[Clock3, 'Track orders', 'Track my orders']] : []),
   ]
   const cityButton = (
     <button
@@ -1973,7 +1979,9 @@ export default function Page() {
           </div>
           <p className="note">
             {profile.city} · {diets[currentProfile.diet]} ·{' '}
-            {money(profile.budget * 100)} max
+            {profile.budget
+              ? money(profile.budget * 100) + ' max'
+              : 'No saved maximum'}
           </p>
           <div className="quickGrid">
             {quickPicks.map(([Icon, label, query]) => (

@@ -46,6 +46,9 @@ test('a saved dish can be added only on one exact refreshed offer', () => {
     total_paise: 25940,
   }
   assert.equal(matchingOffer([live], saved), live)
+  const sameName = [{ ...live, id: 'D2' }, live]
+  assert.equal(matchingOffer(sameName, { ...saved, id: 'D1' }), live)
+  assert.equal(matchingOffer(sameName, saved), null)
   for (const picks of [
     undefined,
     [],

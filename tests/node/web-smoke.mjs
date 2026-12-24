@@ -357,6 +357,33 @@ if (minutes >= 600 && minutes < 1378) {
     (await post('cancel_order', { order_id: order.order_id })).status,
     'CANCELLED',
   )
+  await post('profile', {
+    version: after.cart.version,
+    profile: { city: 'Chennai', diet: 'nonveg', budget: 500, allergens: [] },
+  })
+  const biryani = await post('turn', { text: 'hyderabad biriyani under 300' })
+  assert.ok(biryani.picks?.length)
+  assert.ok(
+    biryani.picks.every(
+      (d) =>
+        d.veg_type === 'nonveg' &&
+        /biryani/i.test(d.name) &&
+        d.total_paise < 30000,
+    ),
+  )
+  const selected = biryani.picks[0]
+  const refreshed = await post('refreshDish', {
+    version: (await post('me')).cart.version,
+    name: selected.name,
+    restaurant: selected.r.name,
+    servings: 1,
+  })
+  assert.ok(
+    refreshed.picks.some(
+      (d) => d.id === selected.id && d.total_paise === selected.total_paise,
+    ),
+  )
+  console.log('Chennai non-veg biryani search and live price recheck passed')
   await post('logout')
   console.log(
     'Saved dish refresh, combined checkout, quantities and cancellation passed',

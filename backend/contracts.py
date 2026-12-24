@@ -66,7 +66,8 @@ class Delivery(TypedDict):
 
 class Bill(TypedDict):
     items: list[Dish]
-    deliveries: NotRequired[list[Delivery]]
+    # FastMCP serializes absent top-level fields as null on single-kitchen bills.
+    deliveries: NotRequired[list[Delivery] | None]
     restaurant_name: NotRequired[str | None]
     version: int
     subtotal_paise: int
