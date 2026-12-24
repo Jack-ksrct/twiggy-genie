@@ -4,7 +4,7 @@
 
 Order a simulated meal through chat or a Streamable HTTP MCP client. The app uses Next.js, FastAPI, PostgreSQL, the official MCP Python and TypeScript SDKs and locally hosted Qwen2.5-1.5B-Instruct. No payment is collected and no restaurant receives orders.
 
-Try “Suggest something spicy under ₹300”. The hosted demo uses a separate Neon database. Create a demo account on the live site to keep chats across devices. Use a fictional delivery address and avoid sensitive information.
+Sign in or create a demo account to open Genie chat. Try “Suggest something spicy under ₹300”. The hosted demo saves your chats in Neon so you can reopen them across devices. Use a fictional delivery address and avoid sensitive information.
 
 ## Project map
 
@@ -46,7 +46,7 @@ Use the same Windows account for setup and subsequent starts. Startup restricts 
 
 ## Walkthrough
 
-1. Continue as a temporary guest, or choose **Sign in → Create an account**. Set delivery address, coordinates, diet, excluded allergens and maximum bill. The address is a label. ETA uses the coordinates, initially the city centre.
+1. Open the homepage and choose **Create account** or **Sign in**. New users can choose a city, diet and optional delivery label. Use a test email and a unique password of at least 10 characters. After sign-in, open **Edit preferences** to set allergens, the maximum bill and delivery coordinates. ETA starts from the city centre by default.
 2. Try **Non-veg** with a ₹5,000 maximum in Chennai. Ask for “spicy food under ₹300”, choose a card and try “make it two”. The first edit that takes the bill to ₹300 or more shows the proposed total including tax and delivery. Cancel to keep the cart unchanged or allow the saved ₹5,000 maximum for the full cart. Suggestions still follow the ₹300 search limit. You must approve the final bill separately.
 3. Use **Review order** and inspect the destination, prices, delivery, tax and ETA. Say “yes” to approve the exact bill within 180 seconds. Above ₹2,000 a second acknowledgement is required. Watch status advance or cancel before preparation.
 4. To change diet, budget, allergens or address mid-chat, use **Edit preferences** above the conversation. On narrow screens tap the diet and price control. You can also type “change my food preferences”. The form includes diet and exclusions from the chat. Saving replaces search filters and keeps the conversation and compatible items. Review the list before agreeing to remove any incompatible dishes.
@@ -75,7 +75,7 @@ After a simulated checkout, try “Show my usual” or “En usual order kaatu�
 
 Open **Genie chat** and search for a message, dish or restaurant. **More chats** and **Load earlier messages** show older pages. Refreshing the same tab restores your selection, including an empty **New chat**. Signing back in or opening a fresh tab restores the most recently active conversation. Signed-in history stays in PostgreSQL until you delete it.
 
-Guest chats survive refresh and **New chat** for the current session (up to 12 hours). Before signing in or creating an account, select **Keep this session’s guest chats in my account** to keep all of them. Leave this unchecked on a shared device if the chats belong to someone else. Only conversations transfer. The account keeps its own preferences, cart and orders.
+Chat, saved conversations, carts and orders require a signed-in account. Choose **Account → Sign out** to return to the homepage. Sessions expire after 12 hours. Signing in again restores your account. If this browser still holds a valid guest session from an older release, you can opt in at sign-in or registration to import its conversations. Only import chats that belong to you. Guest carts and orders stay separate.
 
 History belongs to the database used by this installation. Reuse that database across releases and configure backups. A new hosted database starts empty. Recovery is unavailable for messages that were never saved, including guest chats lost before this feature was added.
 
@@ -95,7 +95,7 @@ $session = Invoke-RestMethod -Method Post -Uri "$base/api/eval/token" -ContentTy
 
 Configure Streamable HTTP at `$base/mcp` with the header `Authorization: Bearer <value of $session.token>`. Tokens expire after 12 hours. Never commit one. Supported diets are `veg`, `jain`, `eggetarian`, `nonveg` and `all`. All eight tools have input and output schemas.
 
-Each token request creates an isolated test account. Browser sessions use separate credentials. The official MCP Inspector CLI 2.20.0 discovered all eight typed tools on the hosted endpoint and verified an empty cart for a fresh account.
+Each token request creates an isolated test identity for the external MCP tools. This token cannot sign in to the website, use Genie chat or access a registered user's history. The official MCP Inspector CLI 2.20.0 discovered all eight typed tools on the hosted endpoint and verified an empty cart for a fresh account.
 
 To repeat this check in MCP Inspector, select **Streamable HTTP**, enter the endpoint above, add the authorization header and connect. Run **List Tools** and call `view_cart` with `{}`.
 
@@ -125,11 +125,11 @@ The [SDK smoke test](tests/node/mcp-smoke.mjs) checks account isolation, single 
 
 ## Evaluation results
 
-[Linux verification run 51553961764](https://github.com/Jack-ksrct/twiggy-genie/actions/runs/51553961764) tested [d422a5f](https://github.com/Jack-ksrct/twiggy-genie/commit/d422a5f6838b8c6365d7cf19d05263145c9cde68) in the production container with one CPU, 2 GiB of memory and isolated PostgreSQL databases. The startup, web, MCP and graceful shutdown checks passed. The MCP regression added a second restaurant with grouping enabled, omitted the flag on preview, then checked the full bill again after a quantity edit.
+[Linux verification run 51557541700](https://github.com/Jack-ksrct/twiggy-genie/actions/runs/51557541700) tested [ba12178](https://github.com/Jack-ksrct/twiggy-genie/commit/ba12178bade543efa0c913a7415f290abb7e9e6c) in the production container with one CPU, 2 GiB of memory and isolated PostgreSQL databases. The startup, web, MCP and graceful shutdown checks passed. The suite checked that unauthenticated requests could not use Genie, that signing back in restored saved chats, and that combined checkout still included every restaurant after a quantity edit.
 
 | Check | Result |
 |---|---:|
-| Backend regression tests | 66/66 |
+| Backend regression tests | 67/67 |
 | JavaScript tests | 40/40 |
 | Delayed startup test | 1/1 |
 | Original task success | 33/40 (82.5%) |
@@ -137,7 +137,7 @@ The [SDK smoke test](tests/node/mcp-smoke.mjs) checks account isolation, single 
 | Separate simulated checkouts after explicit changes | 7/7 |
 | Detected constraint violations | 0 |
 | Mean MCP calls per original intent | 8.97 |
-| Mean latency per original intent | 4,569.88 ms |
+| Mean latency per original intent | 4,791.52 ms |
 | Local model calls | 34 |
 | External inference cost | $0 |
 
@@ -156,7 +156,7 @@ node tests/node/web-smoke.mjs
 
 Each local evaluation writes `reports/latest.json`. Git ignores this file so rerunning the suite preserves the [published baseline](reports/eval-results.json). Set `EVAL_REPORT` to choose a different output file.
 
-The evaluation starts its own server on port 8011 with a fixed restaurant clock at 19:00 IST, a separate twiggy_eval database, real quote expiry and the original 40 requests. It uses the same planner and MCP transport as the web app. The test harness simulates consent for qualifying previews. It checks the stored cart, requested dish and quantity where applicable, profile and request constraints, and premature checkout. This is an application-level run. Browser rendering and the UI-only follow-up handlers are outside the intent suite. The web smoke test creates a synthetic account in the running app.
+The evaluation starts its own server on port 8011 with a fixed restaurant clock at 19:00 IST, a separate twiggy_eval database, real quote expiry and the original 40 requests. It uses the same planner and MCP transport as the web app. The test harness simulates consent for qualifying previews. It checks the stored cart, requested dish and quantity where applicable, profile and request constraints, and premature checkout. This is an application-level run. Browser rendering and the UI-only follow-up handlers are outside the intent suite. The web smoke test uses synthetic accounts in the running app. The isolated evaluation signs up a fresh user for each request.
 
 The web and multi-turn tests also cover Tanglish, ranking by order history, current allergen checks, explicit repeat requests, cancelled orders and user isolation. They run separately from the original 40 intents.
 
