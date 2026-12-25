@@ -27,7 +27,7 @@ import {
 import Genie, { Tiffin } from './Genie'
 import ChatSidebar from './ChatSidebar'
 import Home from './Home'
-import { normalizeRequest } from './language.mjs'
+import { normalizeRequest, selectionRequest } from './language.mjs'
 import {
   historicalMessages,
   rememberThread,
@@ -53,7 +53,8 @@ import {
   openSession,
   rank,
   matches,
-  latestPick,
+  resolveSelection,
+  spiceLabels,
   orderStatus,
 } from './agent.mjs'
 
@@ -70,6 +71,25 @@ const orderLabels = {
   OUT_FOR_DELIVERY: 'On the way',
   DELIVERED: 'Delivered',
   CANCELLED: 'Cancelled',
+}
+
+function CartToast({ notice }) {
+  return (
+    <div
+      key={notice.seq}
+      className="cartToast"
+      role="status"
+      aria-atomic="true"
+    >
+      <Check size={19} aria-hidden="true" />
+      <div>
+        <strong>Added to cart</strong>
+        <div className="addedLine">
+          <span>{notice.name}</span> × {notice.quantity}
+        </div>
+      </div>
+    </div>
+  )
 }
 
 function KitchenHours({ schedule, now }) {
@@ -610,6 +630,25 @@ function Chat({ initial }) {
   const [before, setBefore] = useState(null)
   const [historyError, setHistoryError] = useState('')
   const [loadingEarlier, setLoadingEarlier] = useState(false)
+  const [notice, setNotice] = useState(null)
+  const lastAdded = useRef(null)
+  const pendingServings = useRef(null)
+  useEffect(() => {
+    if (!notice) return
+    const timer = setTimeout(() => setNotice(null), 2500)
+    return () => clearTimeout(timer)
+  }, [notice])
+  function notifyAdded(updated, id, quantity) {
+    const item = updated.items.find((line) => line.id === id)
+    if (!item || quantity <= 0) return
+    lastAdded.current = id
+    pendingServings.current = null
+    setNotice((old) => ({
+      name: item.name,
+      quantity,
+      seq: (old?.seq ?? 0) + 1,
+    }))
+  }
   const thread = useRef(null)
   const oldHeight = useRef(null)
   const pendingOpen = useRef(null)
@@ -660,6 +699,9 @@ function Chat({ initial }) {
     }
   }
   function selectThread(tag, id, page, remember = true) {
+    setNotice(null)
+    lastAdded.current = null
+    pendingServings.current = null
     thread.current = id ? { id, create: false, queue: [] } : null
     if (remember) rememberThread(tag, id)
     setBefore(page?.before ?? null)
@@ -768,6 +810,8 @@ function Chat({ initial }) {
     }
   }
   function retirePicks() {
+    lastAdded.current = null
+    pendingServings.current = null
     setMessages((list) => list.map(retireMenu))
   }
   function chooseDish(d) {
@@ -1017,22 +1061,14 @@ function Chat({ initial }) {
       setQuote(null)
       setCart(c)
       setFilters(c.limits)
+      const delta = q - (existing?.quantity ?? 0)
+      if (delta > 0) return notifyAdded(c, d.id, delta)
+      setNotice(null)
       say(
         q
-          ? d.name +
-              ' × ' +
-              q +
-              ' in your cart. Your total is ' +
-              money(c.total_paise) +
-              '.'
+          ? 'Updated ' + d.name + ' to × ' + q + '.'
           : 'Removed ' + d.name + '.',
-        {
-          tools: useMcp
-            ? 'add_to_cart'
-            : existing
-              ? 'Update quantity'
-              : 'Update cart',
-        },
+        { tools: 'Update quantity' },
       )
     })
   }
@@ -1058,7 +1094,7 @@ function Chat({ initial }) {
         )
       setQuote(q)
       setCart(q.receipt)
-      say('Review your full bill before confirming this demo order.', {
+      say('Review your full bill before confirming your order.', {
         bill: q.receipt,
         tools: 'preview_order',
       })
@@ -1084,7 +1120,7 @@ function Chat({ initial }) {
     retirePicks()
     updateOrder(result)
     sync(await call('me'))
-    say('Your demo order is in. I’ll keep you posted here.', {
+    say('Your order is confirmed. I’ll keep you posted here.', {
       tools: 'place_order',
     })
   }
@@ -1162,6 +1198,8 @@ function Chat({ initial }) {
       if (/^(yes|confirm|yes please|place order)$/.test(rawReply))
         return confirm()
       const t = normalizeRequest(text)
+      const selection = selectionRequest(t, pendingServings.current)
+      pendingServings.current = null
       if (
         /^(?:(?:change|edit|update|set) (?:my )?)?(?:meal preferences?|food preferences?|preferences?|diet|allergens?|budget)(?: to .+)?$/.test(
           t,
@@ -1240,40 +1278,52 @@ function Chat({ initial }) {
         return discover('', { ...filters, spice: undefined }, found[0])
       }
 
-      const choice = t.match(
-        /^(?:add|order) (?:the )?(first|second|third|fourth|1|2|3|4)(?: one)?$/,
-      )
-      if (choice) {
-        const index =
-          ({ first: 1, second: 2, third: 3, fourth: 4 }[choice[1]] ||
-            Number(choice[1])) - 1
-        const d = latestPick(messages, index)
-        if (d) return chooseDish(d)
-        const preview = messages.findLast((m) => m.search)?.previews?.[index]
-        if (preview)
-          return checkPreview(
-            preview,
-            serviceHours(preview.r.open_hours, now)?.open,
+      const menu = messages.findLast((m) => m.search || m.stale || m.picks)
+      if (selection) {
+        const match = resolveSelection(
+          selection,
+          menu,
+          cart.items,
+          lastAdded.current,
+        )
+        if (match) {
+          const d = match.dish
+          const open = serviceHours(d.r?.open_hours, now)?.open !== false
+          return match.preview || !open ? checkPreview(d, open) : chooseDish(d)
+        }
+        if (menu?.picks?.length || menu?.previews?.length) {
+          pendingServings.current = selection.servings ?? 1
+          return say(
+            'Which dish should I add × ' +
+              pendingServings.current +
+              '? Choose a menu position, like “first” or “second”.',
           )
+        }
         return say('Which meal would you like me to look up?')
       }
       let response
-      await api(sessionTag, 'turn', { text, version: cart.version }, (row) => {
-        if (row.error) throw Error(row.error)
-        if (row.reply)
-          setTrace((old) =>
-            old.startsWith('Genie · ')
-              ? old + row.reply
-              : 'Genie · ' + row.reply,
-          )
-        if (row.progress)
-          setTrace(
-            row.progress === 'get_menu' || row.progress === 'search_restaurants'
-              ? 'Genie is checking menus…'
-              : 'Genie is working on it…',
-          )
-        if (row.result) response = row.result
-      })
+      await api(
+        sessionTag,
+        'turn',
+        { text, version: cart.version, subject: menu?.subject },
+        (row) => {
+          if (row.error) throw Error(row.error)
+          if (row.reply)
+            setTrace((old) =>
+              old.startsWith('Genie · ')
+                ? old + row.reply
+                : 'Genie · ' + row.reply,
+            )
+          if (row.progress)
+            setTrace(
+              row.progress === 'get_menu' ||
+                row.progress === 'search_restaurants'
+                ? 'Genie is checking menus…'
+                : 'Genie is working on it…',
+            )
+          if (row.result) response = row.result
+        },
+      )
       if (!response) throw Error('Interrupted')
       const {
         kind,
@@ -1287,6 +1337,14 @@ function Chat({ initial }) {
         trace: steps,
         order: tracked,
       } = response
+      if (kind === 'added' && updated) {
+        setCart(updated)
+        setFilters(updated.limits ?? limits)
+        setQuote(null)
+        retirePicks()
+        notifyAdded(updated, response.added.id, response.added.quantity)
+        return
+      }
       if (limits || updated) {
         const fresh = await call('me')
         if (fresh.cart.version !== (updated?.version ?? cart.version + 1))
@@ -1309,6 +1367,7 @@ function Chat({ initial }) {
       ].join(' → ')
       say(message, {
         search,
+        subject: response.subject,
         picks,
         previews: response.previews,
         opening: response.opening,
@@ -1398,7 +1457,7 @@ function Chat({ initial }) {
   )
   return (
     <>
-      <header>
+      <header className={notice && !drawer ? 'hasNotice' : undefined}>
         <div className="brand">
           <Genie size={44} />
           Twiggy <b>Genie</b>
@@ -1436,6 +1495,7 @@ function Chat({ initial }) {
         >
           Account
         </button>
+        {notice && !drawer && <CartToast notice={notice} />}
       </header>
       <main>
         <section className="chat" aria-label="Genie chat">
@@ -1458,9 +1518,22 @@ function Chat({ initial }) {
             <div className="searchBudget">
               <span>
                 {[
-                  filters.cap != null && 'Suggestions ' + capLabel(filters.cap),
-                  filters.eta && 'Within ' + filters.eta + ' min',
-                  filters.spice && (filters.spice === 1 ? 'Spicy' : 'Mild'),
+                  filters.cap != null &&
+                    'Suggestions ' +
+                      capLabel(
+                        Math.min(
+                          filters.cap,
+                          profile.budget == null
+                            ? Infinity
+                            : profile.budget * 100 -
+                                Number(!!profile.exclusive),
+                        ),
+                      ),
+                  filters.eta &&
+                    'Within ' +
+                      Math.min(filters.eta, profile.max_eta ?? Infinity) +
+                      ' min',
+                  spiceLabels[filters.spice],
                 ]
                   .filter(Boolean)
                   .join(' · ')}
@@ -1752,8 +1825,8 @@ function Chat({ initial }) {
               </button>
             </form>
             <small>
-              <ShieldCheck size={14} /> Demo only. You’ll review the bill before
-              you confirm.
+              <ShieldCheck size={14} /> Review your bill before confirming your
+              order.
             </small>
           </div>
         </section>
@@ -1761,6 +1834,7 @@ function Chat({ initial }) {
           <div className="shade backdrop" onClick={() => setDrawer(false)} />
         )}
         <aside className={drawer ? 'open' : ''}>
+          {notice && drawer && <CartToast notice={notice} />}
           <div className="carthead">
             <ShoppingBag size={21} />
             Your cart <span>{count}</span>

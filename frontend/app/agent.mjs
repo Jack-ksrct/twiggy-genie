@@ -77,6 +77,31 @@ export function latestPick(messages, index) {
   return result?.stale ? undefined : result?.picks?.[index]
 }
 
+export function resolveSelection(selection, menu, items, lastAdded) {
+  const choices = menu?.picks ?? menu?.previews ?? []
+  const last = items.find((item) => item.id === lastAdded)
+  const dish =
+    selection.index != null
+      ? choices[selection.index]
+      : (last ??
+        (choices.length === 1
+          ? choices[0]
+          : !menu && items.length === 1
+            ? items[0]
+            : null))
+  if (!dish) return null
+  const servings = selection.servings ?? dish.servings ?? 1
+  if (servings < 1 || servings > 99) throw Error('QUANTITY_LIMIT')
+  return {
+    dish: {
+      ...dish,
+      servings,
+      total_paise: dish.price * servings * 105 + 2000,
+    },
+    preview: !!menu?.previews?.includes(dish),
+  }
+}
+
 export function orderStatus(current, next) {
   const sequence = [
     'PLACED',
@@ -335,9 +360,11 @@ export function parse(text, previous = {}) {
             : previous.diet,
     spice: /\b(?:less spicy|mild|not spicy|non[ -]?spicy)\b/.test(t)
       ? -1
-      : /\b(?:spicy|hot)\b/.test(t)
-        ? 1
-        : previous.spice,
+      : /\bextra spicy\b/.test(t)
+        ? 2
+        : /\b(?:spicy|hot)\b/.test(t)
+          ? 1
+          : previous.spice,
   }
 }
 export function matches(d, f) {
@@ -362,11 +389,13 @@ export function matches(d, f) {
           f.diet === 'all' ||
           (d.veg_type === 'veg' && !d.allergens.includes('egg'))) &&
     (f.diet !== 'jain' || d.jain_friendly) &&
-    (f.spice === 1
-      ? d.spice_level >= 4
-      : f.spice === -1
-        ? d.spice_level <= 2
-        : true)
+    (f.spice === 2
+      ? d.spice_level === 5
+      : f.spice === 1
+        ? d.spice_level >= 4
+        : f.spice === -1
+          ? d.spice_level <= 2
+          : true)
   )
 }
 export function foodQuery(text) {
@@ -390,9 +419,11 @@ export function foodQuery(text) {
     .replace(/\s+/g, ' ')
     .trim()
 }
-export function rank(rows, text, f) {
-  const t = text.toLowerCase()
-  const terms = foodQuery(t)
+export const spiceLabels = { '-1': 'Mild', 1: 'Spicy', 2: 'Extra spicy' }
+
+export function foodTerms(text) {
+  return foodQuery(text.toLowerCase())
+    .replace(/\b(?:extra|bro|faster|cheaper|pick|picks|bring|me)\b/g, ' ')
     .replace(/[^a-z ]/g, ' ')
     .split(/ +/)
     .filter(
@@ -402,6 +433,11 @@ export function rank(rows, text, f) {
           w,
         ),
     )
+}
+
+export function rank(rows, text, f) {
+  const t = text.toLowerCase()
+  const terms = foodTerms(t)
   return rows
     .filter(
       (d) =>

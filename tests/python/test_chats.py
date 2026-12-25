@@ -30,7 +30,7 @@ class ChatHistoryTests(unittest.TestCase):
     def setUp(self):
         self.credentials = {
             "email": f"{uuid4()}@example.test",
-            "password": str(uuid4()),
+            "password": "Aa1!" + str(uuid4()),
         }
         self.profile = {"city": "Chennai", "diet": "all"}
         self.auth = token(
@@ -96,7 +96,7 @@ class ChatHistoryTests(unittest.TestCase):
                 "/api/signup",
                 json={
                     "email": f"{uuid4()}@example.test",
-                    "password": str(uuid4()),
+                    "password": "Aa1!" + str(uuid4()),
                     "profile": self.profile,
                 },
             )

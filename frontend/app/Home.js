@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { ArrowRight, Eye, EyeOff, ShieldCheck } from 'lucide-react'
+import { ArrowRight, CheckCircle2, Circle, Eye, EyeOff } from 'lucide-react'
+import { passwordChecks } from './password.mjs'
 import Genie from './Genie'
 import { api, cities, defaults, diets } from './agent.mjs'
 import './home.css'
@@ -66,6 +67,7 @@ function WelcomeArt() {
 export default function Home({ checking, failed, legacyTag, signedIn }) {
   const [signup, setSignup] = useState(false)
   const [visible, setVisible] = useState(false)
+  const [rules, setRules] = useState(() => passwordChecks(''))
   const [error, setError] = useState('')
   const [waiting, setWaiting] = useState(false)
   async function submit(event) {
@@ -76,6 +78,11 @@ export default function Home({ checking, failed, legacyTag, signedIn }) {
       email: form.get('email').trim(),
       password: form.get('password'),
       keepGuestChats: form.has('keepGuestChats'),
+    }
+    if (signup && !passwordChecks(args.password).valid) {
+      setRules(passwordChecks(args.password))
+      setError('Meet all five password requirements to continue.')
+      return
     }
     if (signup)
       args.profile = {
@@ -103,10 +110,6 @@ export default function Home({ checking, failed, legacyTag, signedIn }) {
           <Genie size={44} />
           Twiggy <b>Genie</b>
         </div>
-        <small>
-          <ShieldCheck size={17} aria-hidden="true" />
-          Demo only
-        </small>
       </div>
       <div className="homeGrid" role="main">
         <div className="homeIntro">
@@ -164,16 +167,26 @@ export default function Home({ checking, failed, legacyTag, signedIn }) {
                     name="password"
                     type={visible ? 'text' : 'password'}
                     autoComplete={signup ? 'new-password' : 'current-password'}
-                    minLength={10}
+                    minLength={8}
                     maxLength={256}
+                    aria-describedby={signup ? 'password-rules' : undefined}
+                    onInput={
+                      signup
+                        ? (event) => {
+                            setRules(passwordChecks(event.currentTarget.value))
+                            setError('')
+                          }
+                        : undefined
+                    }
                     required
                     placeholder={
-                      signup ? 'At least 10 characters' : 'Enter your password'
+                      signup ? 'At least 8 characters' : 'Enter your password'
                     }
                   />
                   <button
                     type="button"
                     aria-label={visible ? 'Hide password' : 'Show password'}
+                    aria-controls="home-password"
                     onClick={() => setVisible(!visible)}
                   >
                     {visible ? <EyeOff size={19} /> : <Eye size={19} />}
@@ -181,6 +194,28 @@ export default function Home({ checking, failed, legacyTag, signedIn }) {
                 </div>
                 {signup && (
                   <>
+                    <div id="password-rules" className="passwordRules">
+                      <div role="status" aria-atomic="true">
+                        Password strength{' '}
+                        <strong data-level={rules.strength}>
+                          {rules.strength}
+                        </strong>
+                      </div>
+                      <ul>
+                        {rules.checks.map(([label, met]) => {
+                          const Icon = met ? CheckCircle2 : Circle
+                          return (
+                            <li key={label} className={met ? 'met' : ''}>
+                              <Icon size={14} aria-hidden="true" />
+                              <span className="ruleStatus">
+                                {met ? 'Met' : 'Missing'}{' '}
+                              </span>
+                              {label}
+                            </li>
+                          )
+                        })}
+                      </ul>
+                    </div>
                     <div className="homePair">
                       <label>
                         City
@@ -211,8 +246,8 @@ export default function Home({ checking, failed, legacyTag, signedIn }) {
                       />
                     </label>
                     <small>
-                      Demo orders only. Use a nickname like “Home”. You can set
-                      allergens and change the ₹500 limit in chat.
+                      Use a nickname like “Home”. You can set allergens and
+                      change the ₹500 limit in chat.
                     </small>
                   </>
                 )}
@@ -227,7 +262,10 @@ export default function Home({ checking, failed, legacyTag, signedIn }) {
                   </label>
                 )}
                 {error && <p role="alert">{error}</p>}
-                <button className="primary" disabled={checking || waiting}>
+                <button
+                  className="primary"
+                  disabled={checking || waiting || (signup && !rules.valid)}
+                >
                   {checking
                     ? 'Checking session…'
                     : waiting
@@ -247,6 +285,7 @@ export default function Home({ checking, failed, legacyTag, signedIn }) {
                   disabled={waiting}
                   onClick={() => {
                     setSignup(!signup)
+                    setRules(passwordChecks(''))
                     setVisible(false)
                     setError('')
                   }}

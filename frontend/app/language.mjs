@@ -30,6 +30,11 @@ export function normalizeRequest(text) {
   let t = text
     .trim()
     .toLowerCase()
+    .replace(
+      /(?:^|[\s,!?])(?:bro+|brother|macha+n?|dude|genie|da)\b[,.!?]*/g,
+      ' ',
+    )
+    .trim()
     .replace(/[.!?]+$/, '')
     .replace(/\b(teekha|teekhi|tikha|masaledar)\b/g, 'spicy')
     .replace(/(\d+)\s*(?:rupaye|rupees|rs)?\s*ke (?:andar|neeche)/g, 'under $1')
@@ -42,14 +47,35 @@ export function normalizeRequest(text) {
       /\b(?:kammi(?:ya)?|koraiva|kuraiva)\s+(?:ka+ra+m|ka+ra+ma+|spicy)\b/g,
       'mild',
     )
-    .replace(/\b(?:ka+ra+m(?:a+|ana)?|kaaramaana|spicya)\b/g, 'spicy')
+    .replace(/\b(?:ka+ra+m(?:a+(?:na+)?)?|spicya+)\b/g, 'spicy')
+    .replace(
+      /\b(?:inn?um|even)\s+(?:konjam\s+)?(?:more\s+)?spicy\b|\b(?:spicier|more spicy|very spicy)\b/g,
+      'extra spicy',
+    )
+    .replace(
+      /\b(?:(?:se+ki+ra+m|si+ki+ra+m|ve+ga+ma+|fast|quick)(?:\s+ah?)?\s+(?:vara+n+u+m|varave+num|delivery)|se+ki+ra+m|si+ki+ra+m|ve+ga+ma+)\b/g,
+      'fast delivery',
+    )
+    .replace(
+      /\b(?:cheap|cheap[ae]r|affordable|low cost|kammi(?:ya)? (?:price|vilai))\b/g,
+      'cheap',
+    )
+    .replace(
+      /\b(?:cheap|fast|quick|spicy|mild|veg|delivery)\s+a+h+\b/g,
+      (phrase) => phrase.split(' ')[0],
+    )
     .replace(/\b(?:asaivam|asai[vw]a)\b/g, 'non-veg')
     .replace(/\b(?:saivam|sai[vw]a)\b/g, 'veg')
     .replace(/\b(?:rendu|irandu)\b/g, 'two')
     .replace(/\b(?:moonu|moondru)\b/g, 'three')
+    .replace(/\boru\s+(?=(?:₹|rs\.?|inr|\d))/g, '')
     .replace(/\b(?:oru|onnu)\b/g, 'one')
+    .replace(
+      /\b(?:idhu(?:la|le)|ithu(?:la|le)|idha|itha|idhu|ithu|indha|andha)\b/g,
+      'this',
+    )
     .replace(/\b(?:dosai|dhosai)\b/g, 'dosa')
-    .replace(/\b(?:biriyani|briyani)\b/g, 'biryani')
+    .replace(/\b(?:biri?ya+ni|briya+ni)\b/g, 'biryani')
     .replace(/\bhyderabad biryani\b/g, 'hyderabadi biryani')
     .replace(ingredients, (_, word) => ingredientNames[word])
     .replace(
@@ -57,7 +83,7 @@ export function normalizeRequest(text) {
       '$1 minutes',
     )
     .replace(
-      /(?:₹\s*|(?:rs\.?|inr)\s*)?((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?k?)\s*(?:(?:rupees?|rs\.?|rooba|ruba|rupai|roobai)\s*)?(?:-?kku\s*|ku\s*)?(kulla|kulle|kul|keezha|keela)\b/g,
+      /(?:₹\s*|(?:rs\.?|inr)\s*)?((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?k?)\s*(?:(?:rupees?|rs\.?|rooba|ruba|rupai|roobai)\s*)?(?:-?kku\s*|ku\s*)?(kull?[ae]|kul|kee(?:zh|l)a+)\b/g,
       (_, amount, bound) =>
         (/^kee/.test(bound) ? 'under ' : 'within ') + amount,
     )
@@ -69,7 +95,7 @@ export function normalizeRequest(text) {
       /\b(?:enakku|enaku|naan|naanga|e[dt]ha+va[dt]hu|e[dt]ha+chum?|konjam|nalla|romba|sa+pida|sa+pda|irundha|irukka|iruka|venum|vendum|mattum|sollu(?:nga)?|ka+t+u(?:nga)?|ka+mi(?:nga)?|kudu(?:nga)?|kodu(?:nga)?|pan+u(?:nga)?|pannanum|thaanga|thanga|da|brother)\b/g,
       ' ',
     )
-    .replace(/\b(spicy|mild|veg) ah\b/g, '$1')
+    .replace(/\b(?:inn?um|vera|edhavadhu|varanum|venuma)\b/g, ' ')
     .replace(/\b(?:sa+pa+du|sa+ppa+du|sa+pa+tu|sa+ppa+tu|unavu)\b/g, 'food')
     .replace(
       /\b(?:en|ennoda|enoda) (?:usual|vazhakkamaana|vazhakamana)(?: order)?\b/g,
@@ -84,15 +110,25 @@ export function normalizeRequest(text) {
       'my last order',
     )
     .replace(
-      /\b(?:first|second|third|fourth)(?: one)? add\b/g,
-      (s) => 'add ' + s.split(' ')[0],
-    )
-    .replace(
       /\b(one|two|three) (?:aakku|aaku|aakkunga|aakunga)\b/g,
       'make it $1',
     )
     .replace(/\s+/g, ' ')
     .trim()
+  // Postfix verbs are common in mixed Tamil/English. Keep negations and
+  // exclusions intact so the shared safety checks still see the full request.
+  if (
+    !negative.test(t) &&
+    !/\b(?:no|not|never|don't|don’t|without|avoid|exclude|instead|stop|cancel|remove)\b/.test(
+      t,
+    )
+  ) {
+    t = t
+      .replace(/^(.+?)\s+add$/, 'add $1')
+      .replace(/^add (?:the )?(first|second|third|fourth) one$/, 'add $1')
+      .replace(/^add this (\d+)$/, 'add $1 this')
+      .replace(/^add (.+?) (one|two|three)$/, 'add $2 $1')
+  }
   // Move postfix exclusions after the entire meal request so the existing
   // complete-list validator can reject unknown ingredients instead of losing them.
   const omit = []
@@ -124,4 +160,37 @@ export function normalizeRequest(text) {
       omit.join(' and ')
   if (!t && /\be[dt]ha+(?:va[dt]hu|chum?)\b/i.test(text)) return 'suggest food'
   return t.trim()
+}
+
+const ordinals = ['first', 'second', 'third', 'fourth']
+export function servingCount(word) {
+  return { one: 1, two: 2, three: 3 }[word] ?? Number(word)
+}
+
+export function isTanglish(text) {
+  return /\b(?:ka+ra+m(?:a+(?:na+)?)?|sa+p+a+[dt]u|pa+n+u(?:nga)?|sollu(?:nga)?|ka+t+u(?:nga)?|ve+n+d?u+m|e[dt]ha+(?:va[dt]hu|chum?)|se+ki+ra+m|si+ki+ra+m|inn?um|konjam|mattum|rendu|idhula|ithula|enak+u)\b|(?:\d|\s)(?:kull?[ae]|kee(?:zh|l)a+)\b/i.test(
+    text,
+  )
+}
+
+// "Add 2" selects card #2. "Add two of this" asks for two servings.
+// Deliberately leave named dishes and requests with new limits to the planner.
+export function selectionRequest(text, pending) {
+  const choice = text.match(
+    /^(?:(?:add|order) )?(?:(one|two|three|\d+) (?:of )?)?(?:this )?(?:the )?(first|second|third|fourth|[1-4])(?: one)?$/,
+  )
+  if (choice && (/^(?:add|order) /.test(text) || pending))
+    return {
+      index: ordinals.includes(choice[2])
+        ? ordinals.indexOf(choice[2])
+        : Number(choice[2]) - 1,
+      servings: choice[1] ? servingCount(choice[1]) : pending,
+    }
+  const relative = text.match(
+    /^add (?:(one|two|three|\d+)(?: of)? )?(?:this|that|it)(?: one| dish| item)?$/,
+  )
+  if (relative) return { servings: relative[1] ? servingCount(relative[1]) : 1 }
+  const quantity = text.match(/^add (one|two|three|\d+)$/)
+  if (quantity) return { servings: servingCount(quantity[1]) }
+  return null
 }

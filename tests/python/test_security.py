@@ -98,6 +98,32 @@ class SessionControls(unittest.TestCase):
         self.assertNotIn(secret, response.text)
         self.assertNotIn("input", response.text)
 
+    def test_enforce_password_policy_on_signup_only(self):
+        body = {
+            "email": secrets.token_hex(12) + "@example.test",
+            "profile": {"city": "Chennai", "diet": "veg"},
+        }
+        for sample in ("Aa3!abc", "lowercase1!", "UPPERCASE2!", "NoDigits!", "Abcdefg1 "):
+            result = client.post("/api/signup", json={**body, "password": sample})
+            self.assertEqual(result.status_code, 422)
+            self.assertNotIn(sample, result.text)
+        valid = "Aa1!" + secrets.token_hex(2)
+        signed = client.post("/api/signup", json={**body, "password": valid})
+        self.assertEqual(signed.status_code, 200)
+        # Older accounts may predate the signup rules.
+        old = secrets.token_hex(16)
+        with api.store.database().connection() as db:
+            db.execute(
+                "update accounts set password_hash=%s where email=%s",
+                (api.store.hasher.hash(old), body["email"]),
+            )
+        for password in (valid, old):
+            result = client.post(
+                "/api/login", json={"email": body["email"], "password": password}
+            )
+            self.assertEqual(result.status_code, 200 if password == old else 401)
+            self.assertNotIn(password, result.text)
+
     def test_private_state_is_not_cacheable(self):
         headers = login()
         for path in ("/api/me", "/api/cart"):
@@ -127,7 +153,7 @@ class SessionControls(unittest.TestCase):
     def test_authentication_storage_and_logout(self):
         account = {
             "email": secrets.token_hex(8) + "@example.test",
-            "password": secrets.token_urlsafe(24),
+            "password": "Aa1!" + secrets.token_urlsafe(24),
         }
         body = {**account, "profile": {"city": "Delhi", "diet": "jain"}}
         first = client.post("/api/signup", json=body).json()["token"]

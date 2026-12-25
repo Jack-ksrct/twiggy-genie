@@ -155,7 +155,13 @@ export async function POST(request) {
             )
           try {
             if (name === 'turn') {
-              const result = await runTurn(auth, args.text, send, args.version)
+              const result = await runTurn(
+                auth,
+                args.text,
+                send,
+                args.version,
+                args.subject,
+              )
               for (const chunk of result.message.match(/.{1,28}(?:\s|$)/gu) ||
                 []) {
                 send({ reply: chunk })

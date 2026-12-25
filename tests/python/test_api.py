@@ -27,7 +27,7 @@ def login(**kwargs):
         "/api/signup",
         json={
             "email": f"{uuid4()}@example.test",
-            "password": str(uuid4()),
+            "password": "Aa1!" + str(uuid4()),
             "profile": profile | kwargs,
         },
     )
@@ -571,7 +571,7 @@ class GuardrailTests(unittest.TestCase):
 
         auth = dict(
             email=secrets.token_hex(8) + "@example.test",
-            password=secrets.token_urlsafe(20),
+            password="Aa1!" + secrets.token_urlsafe(20),
         )
         signup = client.post(
             "/api/signup",

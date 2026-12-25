@@ -5,7 +5,7 @@ export const dynamic = 'force-dynamic'
 export const metadata = {
   title: 'Twiggy Genie · Find your next meal',
   description:
-    'Browse nearby menus by taste, budget and delivery time. Review your bill before placing a demo order.',
+    'Browse nearby menus by taste, budget and delivery time. Review your bill before confirming your order.',
 }
 
 export default function Layout({ children }) {

@@ -51,7 +51,7 @@ async function post(name, args, expected = 200) {
 }
 const credentials = {
   email: randomUUID() + '@example.test',
-  password: randomUUID(),
+  password: 'Aa1!' + randomUUID(),
 }
 const profile = {
   address: 'Demo',
@@ -294,7 +294,7 @@ await post('logout')
 if (minutes >= 600 && minutes < 1378) {
   await post('signup', {
     email: randomUUID() + '@example.test',
-    password: randomUUID(),
+    password: 'Aa1!' + randomUUID(),
     profile: {
       ...profile,
       city: 'Bengaluru',

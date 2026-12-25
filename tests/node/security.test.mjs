@@ -10,6 +10,8 @@ import {
   serviceHours,
   capLabel,
   foodQuery,
+  foodTerms,
+  resolveSelection,
   latestPick,
   orderStatus,
   withQuantity,
@@ -20,7 +22,12 @@ import {
   rank,
 } from '../../frontend/app/agent.mjs'
 import { runTurn } from '../../frontend/app/api/genie/planner.mjs'
-import { normalizeRequest } from '../../frontend/app/language.mjs'
+import {
+  normalizeRequest,
+  selectionRequest,
+  isTanglish,
+} from '../../frontend/app/language.mjs'
+import { passwordChecks } from '../../frontend/app/password.mjs'
 import { preferences } from '../../frontend/app/api/genie/preferences.mjs'
 import {
   historicalMessages,
@@ -126,6 +133,107 @@ test('restaurant cards use IST and handle both sides of midnight and closing', (
   })
   assert.equal(restored[0].hours[r.name], day)
   assert.equal(restored[0].picks, undefined)
+})
+
+test('signup strength follows all five rules, including length and symbols', () => {
+  assert.equal(passwordChecks('').strength, 'Weak')
+  for (const [index, sample] of [
+    'Ax3!',
+    'abcd123!',
+    'ABCD123!',
+    'Abcdefg!',
+    'Abcd123 ',
+  ].entries()) {
+    const result = passwordChecks(sample)
+    assert.equal(result.valid, false)
+    assert.equal(result.checks[index][1], false)
+    assert.equal(result.strength, 'Medium')
+  }
+  for (const sample of ['Aa2#bcde', 'Abcde2!f', 'Éa2!xyzw']) {
+    assert.ok(passwordChecks(sample).valid)
+    assert.equal(passwordChecks(sample).strength, 'Strong')
+  }
+})
+
+test('casual Tanglish keeps real dish keywords, spice and the new budget', () => {
+  for (const phrase of [
+    'bro karamana sapadu oru 500 kulla suggest pannu bro',
+    'Bro, kaaramaana saapadu ₹500 kulla sollunga!',
+    '500 kulla kaaramana saappadu venum',
+    'suggest spicy food within 500',
+  ]) {
+    const t = normalizeRequest(phrase)
+    const filters = parse(t, { cap: 100000 })
+    assert.deepEqual(foodTerms(t), [])
+    assert.equal(filters.cap, 50000)
+    assert.equal(filters.spice, 1)
+  }
+  assert.ok(isTanglish('karamana sapadu'))
+  assert.equal(parse(normalizeRequest('300 keela')).cap, 29999)
+  assert.deepEqual(foodTerms(normalizeRequest('biryani venum')), ['biryani'])
+  assert.equal(parse(normalizeRequest('veg mattum')).diet, 'veg')
+  assert.equal(parse(normalizeRequest('non veg venum')).diet, 'nonveg')
+  const rows = [
+    {
+      name: 'Rice',
+      price: 160,
+      estimated_minutes: 40,
+      spice_level: 5,
+      total_paise: 18800,
+    },
+    {
+      name: 'Curry',
+      price: 200,
+      estimated_minutes: 20,
+      spice_level: 4,
+      total_paise: 23000,
+    },
+  ]
+  assert.equal(
+    rank(rows, normalizeRequest('seekiram varanum'), {})[0].name,
+    'Curry',
+  )
+  assert.equal(
+    rank(rows, normalizeRequest('cheap ah edhachu sollu'), {})[0].name,
+    'Rice',
+  )
+  const hotter = normalizeRequest('innum konjam spicy ah')
+  assert.deepEqual(rank(rows, hotter, parse(hotter)), [rows[0]])
+})
+
+test('relative quantities require one clear reference and never select a stale menu', () => {
+  const menu = {
+    picks: [
+      { id: 'a', name: 'Biryani', price: 200 },
+      { id: 'b', name: 'Curry', price: 100 },
+    ],
+  }
+  const selection = selectionRequest(normalizeRequest('idhula rendu add pannu'))
+  assert.deepEqual(selection, { servings: 2 })
+  assert.equal(resolveSelection(selection, menu, [], null), null)
+  const selected = resolveSelection(selection, menu, [menu.picks[1]], 'b')
+  assert.equal(selected.dish.id, 'b')
+  assert.equal(selected.dish.servings, 2)
+  assert.equal(selected.dish.total_paise, 23000)
+  assert.equal(
+    resolveSelection(selection, { picks: menu.picks.slice(0, 1) }, [], null)
+      .dish.id,
+    'a',
+  )
+  const second = selectionRequest('second', 2)
+  assert.equal(resolveSelection(second, menu, [], null).dish.servings, 2)
+  assert.equal(resolveSelection(second, { stale: true }, [], null), null)
+  assert.equal(selectionRequest('first'), null)
+  assert.equal(selectionRequest('add the second one').index, 1)
+  assert.equal(
+    normalizeRequest('bro chicken biryani add pannu'),
+    'add chicken biryani',
+  )
+  assert.equal(
+    normalizeRequest('rendu chicken biriyani add pannunga'),
+    'add two chicken biryani',
+  )
+  assert.equal(selectionRequest(normalizeRequest('rendu add pannadha')), null)
 })
 
 test('Tanglish and Hinglish share the food, price, spice and ETA rules', () => {
@@ -461,7 +569,7 @@ function register(profile) {
     name: 'signup',
     args: {
       email: randomUUID() + '@example.test',
-      password: randomUUID(),
+      password: 'Aa1!' + randomUUID(),
       profile,
     },
   })

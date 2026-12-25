@@ -14,7 +14,7 @@ export async function login(profile) {
     'POST',
     {
       email: randomUUID() + '@example.test',
-      password: randomUUID(),
+      password: 'Aa1!' + randomUUID(),
       profile,
     },
     '',

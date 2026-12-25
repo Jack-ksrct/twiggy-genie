@@ -20,6 +20,69 @@ const auth = await login({
 const state = () => rest('/api/me', 'GET', undefined, auth)
 const client = await connect(auth, true)
 try {
+  const mixedAuth = await login({
+    city: 'Chennai',
+    diet: 'nonveg',
+    budget: 1000,
+  })
+  await runTurn(mixedAuth, 'Show me food within 1000')
+  const casual = await runTurn(
+    mixedAuth,
+    'bro karamana sapadu oru 500 kulla suggest pannu bro',
+  )
+  assert.equal(casual.kind, 'suggest')
+  assert.equal(casual.limits.cap, 50000)
+  assert.ok(casual.picks.length > 0)
+  assert.ok(
+    casual.picks.every(
+      (d) =>
+        d.spice_level >= 4 &&
+        d.total_paise <= 50000 &&
+        d.total_paise === d.price * 105 + 2000 &&
+        d.veg_type === 'nonveg',
+    ),
+  )
+  const biryani = await runTurn(mixedAuth, 'chicken biriyani venum')
+  assert.equal(biryani.kind, 'suggest')
+  const hotter = await runTurn(
+    mixedAuth,
+    'innum konjam spicy ah',
+    undefined,
+    undefined,
+    biryani.subject,
+  )
+  assert.equal(hotter.kind, 'suggest')
+  assert.ok(
+    hotter.picks.length &&
+      hotter.picks.every(
+        (d) =>
+          d.spice_level === 5 &&
+          /chicken biryani/i.test(d.name) &&
+          d.total_paise <= 50000,
+      ),
+  )
+  const cartAdd = await runTurn(mixedAuth, 'bro chicken biryani add pannu')
+  assert.equal(cartAdd.kind, 'added')
+  assert.equal(cartAdd.cart.items.length, 1)
+  assert.equal(cartAdd.cart.items[0].quantity, 1)
+  assert.match(cartAdd.cart.items[0].name, /chicken biryani/i)
+  assert.equal(cartAdd.message, '')
+  assert.equal(cartAdd.quote, undefined)
+  assert.equal(
+    (await rest('/api/me', 'GET', undefined, mixedAuth)).orders.length,
+    0,
+  )
+  const quantityAuth = await login({
+    city: 'Chennai',
+    diet: 'nonveg',
+    budget: 1500,
+  })
+  const two = await runTurn(quantityAuth, 'rendu chicken biriyani add pannu')
+  assert.equal(two.cart.items[0].quantity, 2)
+  assert.equal(two.cart.total_paise, two.cart.items[0].price * 210 + 2000)
+  console.log(
+    'Tanglish ₹500 search, spicier follow-up, named addition and two servings passed',
+  )
   for (const amount of [300, 500]) {
     const turn = await runTurn(
       auth,

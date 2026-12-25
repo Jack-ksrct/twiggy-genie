@@ -26,14 +26,6 @@
   padding: 20px 0;
   border-bottom: 1px solid #eadfcd;
 }
-.homeBar small {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-weight: 600;
-  font-size: 14px;
-  color: var(--leaf);
-}
 .homeGrid {
   display: grid;
   flex: 1;
@@ -128,6 +120,40 @@
   height: 100%;
   color: var(--muted);
 }
+.passwordRules {
+  margin: 12px 0 2px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.passwordRules strong {
+  margin-left: 4px;
+  color: var(--accent);
+}
+.passwordRules strong[data-level='Medium'] {
+  color: #8b5a09;
+}
+.passwordRules strong[data-level='Strong'],
+.passwordRules .met {
+  color: var(--leaf);
+}
+.passwordRules ul {
+  margin: 7px 0 0;
+  list-style: none;
+  padding: 0;
+}
+.passwordRules li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  line-height: 1.55;
+}
+.ruleStatus {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
 .homePair {
   display: grid;
   gap: 12px;
@@ -161,9 +187,6 @@
   .homeBar {
     width: 90%;
     padding: 12px 0;
-  }
-  .homeBar small {
-    font-size: 12px;
   }
   .homeGrid {
     width: min(92%, 455px);

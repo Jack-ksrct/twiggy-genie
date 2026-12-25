@@ -396,6 +396,65 @@ input::placeholder {
   font-size: 13px;
   padding: 3px 8px;
 }
+.cartToast {
+  flex: 0 1 310px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 7px 14px;
+  background: #fffbf1;
+  border: 1px solid #e7d9c3;
+  border-radius: 14px;
+  box-shadow: 0 4px 14px #60341918;
+  font-size: 13px;
+  line-height: 1.4;
+  pointer-events: none;
+  animation: cartNotice 2.5s ease both;
+}
+.cartToast > svg {
+  color: var(--leaf);
+  border-radius: 50%;
+  background: #e3f1e5;
+  padding: 5px;
+  width: 28px;
+  height: 28px;
+  flex: none;
+}
+.cartToast strong {
+  color: var(--leaf);
+}
+.cartToast > div {
+  min-width: 0;
+}
+.addedLine {
+  display: flex;
+  gap: 4px;
+  white-space: nowrap;
+  color: var(--accent);
+  font-weight: 600;
+}
+.addedLine span {
+  color: var(--ink);
+  font-weight: 400;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+@keyframes cartNotice {
+  0% {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  8%,
+  90% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
 .empty {
   margin: auto;
   text-align: center;
@@ -1137,6 +1196,20 @@ aside,
   }
 }
 @media (max-width: 880px) {
+  header.hasNotice .brand,
+  header.hasNotice .grow {
+    display: none;
+  }
+  header.hasNotice .cartToast {
+    order: -1;
+    flex: 1;
+    padding: 6px 8px;
+    gap: 6px;
+  }
+  aside .cartToast {
+    flex: none;
+    margin: 8px 8px 0;
+  }
   .mobile {
     display: flex;
     gap: 5px;
@@ -1342,6 +1415,9 @@ aside,
   }
 }
 @media (max-width: 375px) {
+  header.hasNotice .cartToast > svg {
+    display: none;
+  }
   header {
     padding-inline: 8px;
     gap: 5px;

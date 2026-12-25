@@ -194,7 +194,7 @@ def availability_bounds(profile, limits, servings, instant):
         for dish in menus[key]:
             if not eligible(dish, profile):
                 continue
-            if spice == 1 and dish["spice_level"] < 4:
+            if spice in (1, 2) and dish["spice_level"] < 3 + spice:
                 continue
             if spice == -1 and dish["spice_level"] > 2:
                 continue

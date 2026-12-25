@@ -1,9 +1,17 @@
 import { connect, rest } from './client.mjs'
-import { normalizeRequest } from '../../language.mjs'
+import {
+  normalizeRequest,
+  isTanglish,
+  servingCount,
+  selectionRequest,
+} from '../../language.mjs'
 import { preferences } from './preferences.mjs'
 import {
   exclusionClarification,
   foodQuery,
+  foodTerms,
+  capLabel,
+  spiceLabels,
   mealPreferences,
   parse,
   matches,
@@ -135,7 +143,13 @@ async function interpret(text) {
   return result
 }
 
-export async function runTurn(auth, text, emit = () => {}, version) {
+export async function runTurn(
+  auth,
+  text,
+  emit = () => {},
+  version,
+  previousSubject,
+) {
   if (typeof text !== 'string' || !text.trim() || text.length > 500)
     throw Error('Invalid request')
   const normalized = normalizeRequest(text)
@@ -150,6 +164,13 @@ export async function runTurn(auth, text, emit = () => {}, version) {
       trace,
     }
   const t = normalized
+  const tanglish = isTanglish(text)
+  if (selectionRequest(t))
+    return {
+      kind: 'clarify',
+      message: 'Which dish on your latest menu should I add?',
+      trace,
+    }
   if (/\bvegan\b/.test(t))
     return {
       kind: 'clarify',
@@ -192,12 +213,13 @@ export async function runTurn(auth, text, emit = () => {}, version) {
     emit({ progress: name, count: trace.length })
     return invoke(client, name, args)
   }
-  let plan
+  let plan, subject
   const done = (kind, message, extra = {}) => ({
     kind,
     message,
     trace,
     plan,
+    subject,
     ...extra,
   })
   try {
@@ -206,7 +228,7 @@ export async function runTurn(auth, text, emit = () => {}, version) {
       if (cart.items.length !== 1)
         return done('clarify', 'Which dish should I change?')
       const term = t.split(' ').pop()
-      const q = { one: 1, two: 2, three: 3 }[term] ?? Number(term)
+      const q = servingCount(term)
       if (q < 1 || q > 99)
         return done('clarify', 'Please choose between 1 and 99 servings.')
       const updated = await rest(
@@ -310,7 +332,7 @@ export async function runTurn(auth, text, emit = () => {}, version) {
       /(?:^|\b(?:order|get(?: me)?|add|want|give me|show me|suggest|for)\s+)(one|two|three|\d+)\b(?!\s*(?:rupees|rs|inr|minutes?|mins?))/,
     )
     const amount = explicit?.[1] || 'one'
-    const q = { one: 1, two: 2, three: 3 }[amount] ?? Number(amount)
+    const q = servingCount(amount)
     if (!q || q > 99)
       return done(
         'clarify',
@@ -338,6 +360,17 @@ export async function runTurn(auth, text, emit = () => {}, version) {
         ? Infinity
         : me.profile.budget * 100 - Number(me.profile.exclusive)
     const cap = Math.min(limits.cap ?? Infinity, maximum)
+    const heat = spiceLabels[limits.spice]?.toLowerCase()
+    const constraints = [
+      heat,
+      Number.isFinite(cap) && capLabel(cap),
+      limits.eta && 'within ' + limits.eta + ' min',
+      effective !== 'all' && effective,
+      allergies.size > 0 && 'your exclusions',
+    ]
+      .filter(Boolean)
+      .join(', ')
+    const retryHeat = limits.spice === 2 ? 'Show spicy food' : null
     const conflict = (reason, message, options = {}) =>
       done('clarify', message, {
         limits,
@@ -381,7 +414,7 @@ export async function runTurn(auth, text, emit = () => {}, version) {
       availability.cheapest_on_time_paise > cap &&
       !named
     ) {
-      const food = limits.spice === 1 ? 'spicy meal' : 'meal'
+      const food = heat ? heat + ' meal' : 'meal'
       return conflict(
         'TIME_AND_PRICE',
         `The fastest ${food} in budget takes about ${availability.fastest_in_budget} minutes. The lowest total within ${limits.eta} minutes is ${money(availability.cheapest_on_time_paise)}. Would you prefer a longer wait or a higher budget?`,
@@ -407,7 +440,7 @@ export async function runTurn(auth, text, emit = () => {}, version) {
     if (!upcoming && !restaurants.length && !named) {
       return done(
         'unavailable',
-        `I couldn’t find a meal in ${city} that fits your filters. Try a different delivery time or review your preferences.`,
+        `No open kitchen in ${city} has a match${constraints ? ' for ' + constraints : ''}. Try another time or review your preferences.`,
         { limits },
       )
     }
@@ -441,9 +474,23 @@ export async function runTurn(auth, text, emit = () => {}, version) {
       )
       rows.push(...batch.flat())
     }
-    const query = foodQuery(request.replace(/\bfrom [^,]+/, ''))
+    let query = foodQuery(request.replace(/\bfrom [^,]+/, ''))
       .replace(/\b(biryani|dosa|roll|paratha|idli|thali)s\b/g, '$1')
       .replace(/dessert\b/g, 'desserts')
+    // A refinement may carry dish keywords only. Never inherit an action,
+    // price, approval, allergy or quantity from an earlier message.
+    if (
+      !memory.requested &&
+      !foodTerms(query).length &&
+      (f.spice || f.eta || f.cap || /\b(?:fast|cheap|quick)\b/.test(t)) &&
+      !/\b(?:order|add|get me|other|another|different|top rated|food|meals?|options|suggest|recommend)\b/.test(
+        t,
+      ) &&
+      typeof previousSubject === 'string' &&
+      previousSubject.length <= 120
+    )
+      query += ' ' + foodTerms(previousSubject).join(' ')
+    subject = foodTerms(query).join(' ').slice(0, 120)
     const required =
       query.match(
         /\b(?:biryani|chicken|prawn|paneer|mutton|roll|dosa|rice|salad|noodles|brownie|paratha|idli|vada|thali|manchurian|bhaji|egg|fish|crab|medu|sambar|masala|pepper|butter|tikka|fried|lemon|jeera|kadai|curry|pao|kung|dum|mysore|schezwan|hakka|chettinad|grilled|rasmalai|chikki|chole|jamun)\b/g,
@@ -473,17 +520,6 @@ export async function runTurn(auth, text, emit = () => {}, version) {
       .filter((w) => w.length > 2 && t.includes(w))
     const relevance = (d) =>
       keywords.filter((w) => d.name.toLowerCase().includes(w)).length
-    if (
-      !upcoming &&
-      plan?.tool === 'clarify' &&
-      !ranked.length &&
-      !required.length &&
-      !limits.avoid.length &&
-      !limits.diet &&
-      !limits.cap &&
-      !limits.eta
-    )
-      return done('clarify', 'What kind of dish would you like?', { limits })
     if (!/\b(?:cheap(?:est)?|fast(?:est)?|quick|top|rated|budget)\b/.test(t))
       ranked.sort((a, b) => relevance(b) - relevance(a))
     const draft =
@@ -516,26 +552,21 @@ export async function runTurn(auth, text, emit = () => {}, version) {
         { limits, followUp: 'Show me top rated dishes' },
       )
     // Keep browsing separate from all cart actions, even for "order" requests.
-    if (upcoming) {
-      if (!picks.length)
-        return done(
-          'unavailable',
-          closed +
-            ' I found no matches on those menus with your current filters.',
-          { limits },
-        )
+    if (upcoming && picks.length) {
       return done(
         'upcoming',
-        `Here are some options for ${city}. The first kitchens open at ${opening}. Prices include tax and delivery.`,
+        (tanglish
+          ? `${city} la indha options irukku. `
+          : `Here are some options for ${city}. `) +
+          `The first kitchens open at ${opening}. Prices include tax and delivery.`,
         { limits, previews: picks, opening },
       )
     }
     if (!picks.length) {
-      if (!basket.items.length && (dessert || required.length)) {
+      if (dessert || required.length || subject) {
         // A fallback must be selected explicitly. Never substitute it in a draft.
         const alternatives = rank(rows, '', limits)
           .filter((d) => !dessert || d.r.cuisine !== 'Desserts')
-          .filter((d) => !required.length || !exact(d))
           .filter((d) => d.price * 105 * q + 2000 <= cap)
           .sort((a, b) => {
             const score = (d) =>
@@ -549,14 +580,26 @@ export async function runTurn(auth, text, emit = () => {}, version) {
             servings: q,
             total_paise: d.price * 105 * q + 2000,
           }))
-        const label = dessert ? 'a dessert' : required.join(' ')
+        const label = dessert ? 'a dessert' : subject || required.join(' ')
         const question = alternatives.length
           ? `Would you like one of these alternatives? Prices include delivery and tax for ${q} ${q === 1 ? 'serving' : 'servings'}.`
           : 'Would you like to try a different dish?'
+        const reason = ranked.length
+          ? `${q} servings of ${label} would exceed ${money(cap)} including delivery and tax.`
+          : `I couldn’t find ${label} in ${city}${constraints ? ' with these filters (' + constraints + ')' : ''}.`
+        if (upcoming)
+          return done('upcoming', closed + ' ' + reason + ' ' + question, {
+            limits,
+            previews: alternatives,
+            opening,
+            followUp: alternatives.length ? undefined : retryHeat,
+          })
         return conflict(
           'DISH_UNAVAILABLE',
-          `I couldn’t find ${label} that fits your request in ${city}. ${question}`,
-          alternatives.length ? { picks: alternatives } : {},
+          reason + ' ' + question,
+          alternatives.length
+            ? { picks: alternatives }
+            : { followUp: retryHeat },
         )
       }
       if (allergies.size && /allerg|without|free|exclude|avoid|no /.test(t)) {
@@ -566,14 +609,20 @@ export async function runTurn(auth, text, emit = () => {}, version) {
           { limits },
         )
       }
-      const high =
-        ranked.length && ranked.every((d) => d.price * q * 105 + 2000 > 200000)
+      const otherHeat =
+        heat &&
+        rows.some(
+          (d) =>
+            matches(d, { ...limits, spice: undefined }) &&
+            d.price * 105 * q + 2000 <= cap,
+        )
       return done(
         'unavailable',
-        high
-          ? 'This exceeds your budget and ₹2,000. A higher budget and two approvals would be required.'
-          : 'No exact match for your request within current limits. Would you like to change the dish, budget or delivery time?',
-        { limits },
+        (upcoming ? closed + ' ' : '') +
+          (otherHeat
+            ? `Nothing fits at the ${heat} spice level. Would you like to try a different spice level?`
+            : `No options in ${city} match ${constraints || 'this request'}. Would you like to adjust the filters?`),
+        { limits, followUp: retryHeat },
       )
     }
     if (memory.requested || (!draft && picks.some((d) => d.recentOrders)))
@@ -593,7 +642,8 @@ export async function runTurn(auth, text, emit = () => {}, version) {
         t,
       )
     ) {
-      if (current.size && !current.has(picks[0].restaurant_id))
+      const adding = /^add\b/.test(t)
+      if (!adding && current.size && !current.has(picks[0].restaurant_id))
         return done(
           'suggest',
           'Add a dish from another restaurant to the same bill. Each kitchen has its own delivery fee and arrival time.',
@@ -602,7 +652,7 @@ export async function runTurn(auth, text, emit = () => {}, version) {
       const nextTotal =
         basket.total_paise +
         picks[0].price * q * 105 +
-        (current.size ? 0 : 2000)
+        (current.has(picks[0].restaurant_id) ? 0 : 2000)
       if (
         nextTotal > maximum ||
         (nextTotal > cap &&
@@ -620,22 +670,30 @@ export async function runTurn(auth, text, emit = () => {}, version) {
         grouped: true,
         version: searchVersion,
       })
+      if (adding)
+        return done('added', '', {
+          cart,
+          limits,
+          added: { id: picks[0].id, quantity: q },
+        })
       const quote = await call('preview_order', {
         version: cart.version,
         grouped: true,
       })
       return done(
         'preview',
-        'Review this simulated order. Say “yes” to confirm.',
+        'Review your full bill before confirming your order.',
         { cart, quote, limits },
       )
     }
     return done(
       'suggest',
-      allergies.size
-        ? 'These options passed the listed exclusions. Check ingredients with the restaurant.'
-        : 'Here are my picks. Prices include tax and delivery for ' +
-            (q === 1 ? 'one serving.' : q + ' servings.'),
+      (tanglish
+        ? 'Idho, unga ' + (heat ? heat + ' ' : '') + 'picks! '
+        : 'Here are my picks. ') +
+        'Prices include tax and delivery for ' +
+        (q === 1 ? 'one serving.' : q + ' servings.') +
+        (allergies.size ? ' Check ingredients with the restaurant.' : ''),
       { picks, limits },
     )
   } finally {

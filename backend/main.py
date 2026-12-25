@@ -8,6 +8,7 @@ from secrets import token_urlsafe
 from threading import RLock
 from time import time
 from typing import Annotated, Literal
+from unicodedata import category
 
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.exceptions import RequestValidationError
@@ -16,7 +17,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from mcp.server.fastmcp import Context, FastMCP
 from psycopg.types.json import Jsonb
 from psycopg_pool import PoolTimeout
-from pydantic import Field, StrictBool, StrictInt
+from pydantic import Field, StrictBool, StrictInt, field_validator
 from starlette.concurrency import run_in_threadpool
 
 from . import chats, contracts, store
@@ -52,11 +53,22 @@ class Credentials(Input):
     email: str = Field(
         min_length=5, max_length=254, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
     )
-    password: str = Field(min_length=10, max_length=256)
+    password: str = Field(min_length=8, max_length=256, repr=False)
 
 
 class Signup(Credentials):
     profile: Profile
+
+    @field_validator("password")
+    @classmethod
+    def check_password(cls, value: str) -> str:
+        # Existing accounts can still sign in with their original password.
+        kinds = {category(char) for char in value}
+        if not {"Lu", "Ll", "Nd"} <= kinds or not any(
+            kind[0] in {"P", "S"} for kind in kinds
+        ):
+            raise ValueError("Password requirements not met")
+        return value
 
 
 @app.post("/api/eval/token")
@@ -196,7 +208,7 @@ class Limits(Input):
     eta: int | None = Field(None, gt=0)
     avoid: list[str] = Field(default_factory=list, max_length=32)
     diet: Literal["jain", "veg", "eggetarian", "nonveg"] | None = None
-    spice: Literal[-1, 1] | None = None
+    spice: Literal[-1, 1, 2] | None = None
 
 
 @app.put("/api/limits")
