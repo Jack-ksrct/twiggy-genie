@@ -1,3 +1,12 @@
+.openingChat {
+  min-height: 100dvh;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  background: var(--paper);
+  color: var(--muted);
+}
 .home {
   min-height: 100dvh;
   display: flex;

@@ -38,7 +38,6 @@ import {
 } from './chat-history.mjs'
 import {
   cities,
-  defaults,
   exclusionClarification,
   diets,
   mealPreferences,
@@ -64,7 +63,6 @@ const prompts = [
   [IndianRupee, 'Pocket-friendly', 'Meals under ₹200', 'blue'],
   [Star, 'Local favourites', 'Show me top rated dishes', 'gold'],
 ]
-const empty = { items: [], total_paise: 0 }
 const orderLabels = {
   PLACED: 'Order placed',
   ACCEPTED: 'Accepted by the kitchen',
@@ -591,11 +589,11 @@ function Chat({ initial }) {
       document.removeEventListener('visibilitychange', update)
     }
   }, [])
-  const [profile, setProfile] = useState(defaults),
+  const [profile, setProfile] = useState(initial.profile),
     [sessionTag, setSessionTag] = useState(''),
     [quick, setQuick] = useState(false),
     [decision, setDecision] = useState(null),
-    [cart, setCart] = useState(empty)
+    [cart, setCart] = useState(initial.basket ?? initial.cart)
   const [messages, setMessages] = useState([]),
     [input, setInput] = useState(''),
     [busy, setBusy] = useState(false)
@@ -604,7 +602,7 @@ function Chat({ initial }) {
     [quote, setQuote] = useState(null)
   const [orders, setOrders] = useState([]),
     [trace, setTrace] = useState(''),
-    [filters, setFilters] = useState({})
+    [filters, setFilters] = useState(initial.limits)
   const [email, setEmail] = useState(null),
     [account, setAccount] = useState(false),
     [history, setHistory] = useState([])
@@ -1320,6 +1318,15 @@ function Chat({ initial }) {
       })
     })
   }
+  // Wait for the saved conversation before showing prompts or accepting input.
+  if (!sessionTag)
+    return (
+      <div className="openingChat" role="status">
+        <Genie size={84} />
+        Opening your chat…
+      </div>
+    )
+
   const edit = (d, q) => run(() => change(d, q))
   const count = cart.items.reduce((s, d) => s + d.quantity, 0)
   const currentProfile = mealPreferences(profile, filters)

@@ -144,7 +144,7 @@ export default function Home({ checking, failed, legacyTag, signedIn }) {
                   ? 'Get started with your meal preferences.'
                   : 'Access your chats, saved preferences and orders.'}
               </p>
-              <form onSubmit={submit} aria-busy={waiting}>
+              <form method="post" onSubmit={submit} aria-busy={waiting}>
                 <label>
                   Email
                   <input
