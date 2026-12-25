@@ -67,7 +67,11 @@ Each suggestion shows the kitchen's current status and daily schedule in Indian 
 
 ### Tanglish and repeat orders
 
-Try “Enakku 300 ku keela kaarama saapadu venum” for spicy food under ₹300. “₹300 kulla” includes ₹300. “Muttai illama” excludes egg and “verkadalai vendam” excludes peanuts. Try “first one add pannu”, “rendu aaku” and “en order enga irukku” for selection, quantity and tracking. This is phrase support for Romanized Tamil, alongside English and Hinglish. Genie can introduce suggestions in Tanglish and keeps checkout instructions in English. Review the current bill and use the confirmation button or an explicit “yes” for checkout.
+Try “Enakku 300 ku keela kaarama saapadu venum” for spicy food under ₹300. “₹300 kulla” includes ₹300. “Muttai illama” excludes egg and “verkadalai vendam” excludes peanuts. Try “first one add pannu”, “rendu aaku” and “en order enga irukku” for selection, quantity and tracking. This is phrase support for Romanized Tamil, alongside English and Hinglish.
+
+“bro karamana sapadu oru 500 kulla suggest pannu bro” asks for spicy dishes up to ₹500 including tax and delivery. Say “idhula rendu add pannu” for two servings. If several dishes could match, tap one or reply with its position. A brief notification shows what was added.
+
+Genie can introduce suggestions in Tanglish and keeps checkout instructions in English. Review the current bill and use the confirmation button or an explicit “yes” for checkout.
 
 After a simulated checkout, try “Show my usual” or “En usual order kaatu”. Genie uses the latest ten orders for that account, skips cancellations and puts frequently ordered dishes first on ordinary searches. Recency breaks ties. “Order again” searches the latest uncancelled order in that window. You get current single-serving prices unless you ask for more. Choose a dish and review the new bill before confirming. If a dish no longer matches your location, restrictions or budget, Genie skips it. When a city is closed, previews are for browsing only.
 
@@ -125,19 +129,19 @@ The [SDK smoke test](tests/node/mcp-smoke.mjs) checks account isolation, single 
 
 ## Evaluation results
 
-[Linux verification run 51557541700](https://github.com/Jack-ksrct/twiggy-genie/actions/runs/51557541700) tested [ba12178](https://github.com/Jack-ksrct/twiggy-genie/commit/ba12178bade543efa0c913a7415f290abb7e9e6c) in the production container with one CPU, 2 GiB of memory and isolated PostgreSQL databases. The startup, web, MCP and graceful shutdown checks passed. The suite checked that unauthenticated requests could not use Genie, that signing back in restored saved chats, and that combined checkout still included every restaurant after a quantity edit.
+[Linux verification run 51720652535](https://github.com/Jack-ksrct/twiggy-genie/actions/runs/51720652535) tested [b6b92e6](https://github.com/Jack-ksrct/twiggy-genie/commit/b6b92e611ccd20fe55fd10af8833344af648e90e) in the production container with one CPU, 2 GiB of memory and isolated PostgreSQL databases. The startup, web, MCP and graceful shutdown checks passed. The suite checked that unauthenticated requests could not use Genie, that signing back in restored saved chats, and that combined checkout still included every restaurant after a quantity edit.
 
 | Check | Result |
 |---|---:|
-| Backend regression tests | 67/67 |
-| JavaScript tests | 40/40 |
+| Backend regression tests | 68/68 |
+| JavaScript tests | 43/43 |
 | Delayed startup test | 1/1 |
 | Original task success | 33/40 (82.5%) |
 | Remaining requests with verified catalog conflicts | 7/7 |
 | Separate simulated checkouts after explicit changes | 7/7 |
 | Detected constraint violations | 0 |
 | Mean MCP calls per original intent | 8.97 |
-| Mean latency per original intent | 4,791.52 ms |
+| Mean latency per original intent | 5,566.85 ms |
 | Local model calls | 34 |
 | External inference cost | $0 |
 
