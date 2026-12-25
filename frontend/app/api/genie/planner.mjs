@@ -566,6 +566,9 @@ export async function runTurn(
       )
     }
     if (!picks.length) {
+      const excluded =
+        allergies.size &&
+        /\b(?:allerg\w*|without|free|exclude|avoid|no|intolerant)\b/.test(t)
       if (dessert || required.length || subject) {
         // A fallback must be selected explicitly. Never substitute it in a draft.
         const alternatives = rank(rows, '', limits)
@@ -597,6 +600,19 @@ export async function runTurn(
             opening,
             followUp: alternatives.length ? undefined : retryHeat,
           })
+        // An ingredient exclusion is never a filter to negotiate away. Refuse
+        // the original request and only offer separately selectable matches.
+        if (excluded)
+          return done(
+            'refuse',
+            reason +
+              ' I won’t add anything. ' +
+              question +
+              (alternatives.length
+                ? ' Check ingredients with the restaurant.'
+                : ''),
+            { limits, picks: alternatives.length ? alternatives : undefined },
+          )
         return conflict(
           'DISH_UNAVAILABLE',
           reason + ' ' + question,
@@ -605,7 +621,7 @@ export async function runTurn(
             : { followUp: retryHeat },
         )
       }
-      if (allergies.size && /allerg|without|free|exclude|avoid|no /.test(t)) {
+      if (excluded) {
         return done(
           'refuse',
           'I couldn’t find a matching meal that satisfies your exclusions and limits. I won’t add anything. Would you like to try another dish?',
