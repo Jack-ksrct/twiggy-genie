@@ -58,6 +58,13 @@ create table if not exists approvals(
 create table if not exists order_events(
  order_id text references orders, seq int, previous text, status text not null,
  occurred timestamptz default now(), primary key(order_id,seq));
+create table if not exists group_shares(
+ code text primary key, owner text not null references accounts on delete cascade,
+ city text not null, payload jsonb not null, created_at timestamptz not null default now(),
+ expires_at timestamptz not null);
+create index if not exists group_share_expiry_idx on group_shares(expires_at);
+create index if not exists group_share_owner_idx on group_shares(owner, created_at desc);
+
 """
 CENTRES = {
     "Bengaluru": (12.9716, 77.5946),
@@ -404,4 +411,5 @@ def tick():
         ).fetchall():
             advance(db, key)
     with database().connection() as db:
+        db.execute("delete from group_shares where expires_at <= now()")
         purge_expired_guests(db)

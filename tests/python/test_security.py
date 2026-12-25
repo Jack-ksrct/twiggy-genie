@@ -17,10 +17,13 @@ class SessionControls(unittest.TestCase):
                 expired, active, registered, pending = owners = [
                     secrets.token_hex(12) for _ in range(4)
                 ]
+                # The sweeper only visits the 50 oldest eligible accounts per
+                # tick. Keep the fixtures first even in a reused test database.
                 for owner in owners:
                     db.execute(
                         """insert into accounts(id,email,password_hash,profile,created_at)
-                           values(%s,%s,%s,'{}',now()-interval '2 days')""",
+                           values(%s,%s,%s,'{}',(select least(min(created_at),now())
+                           from accounts)-interval '2 days')""",
                         (owner, owner if owner == registered else None,
                          "test" if owner == registered else None),
                     )

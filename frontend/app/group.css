@@ -1,0 +1,295 @@
+.groupLauncher {
+  display: flex;
+  margin: 7px auto 0;
+  min-height: 34px;
+  border: 1px solid #c9dbc9;
+  background: #eff6ec;
+  padding: 5px 15px;
+  color: var(--leaf);
+  font-weight: 600;
+  border-radius: 999px;
+  font-size: 14px;
+}
+.bottom .groupLauncher ~ small {
+  margin-top: 4px;
+}
+.groupDialog,
+.groupPage {
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+dialog.groupDialog {
+  width: min(94vw, 520px);
+  max-width: none;
+  padding: 24px;
+  overscroll-behavior: contain;
+}
+.groupPage {
+  width: min(1120px, 94%);
+  margin: auto;
+  padding-bottom: 48px;
+}
+.groupHeader {
+  padding: 16px 0;
+  border-bottom: 1px solid #decfbf;
+}
+.groupHeader a {
+  display: flex;
+  align-items: center;
+  text-decoration: none;
+}
+.groupHeader a:first-child {
+  font: bold 26px var(--serif);
+  color: var(--ink);
+  letter-spacing: -1px;
+}
+.groupHeader em {
+  margin-left: 4px;
+  color: var(--accent);
+}
+.groupJump,
+.groupAdd,
+.groupCount {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 12px;
+  background: var(--soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.groupJump,
+.groupAdd {
+  padding: 8px 13px;
+  gap: 6px;
+  min-height: 40px;
+}
+.groupIntro {
+  padding: 28px 0 14px;
+}
+.groupPage h1 {
+  font: bold clamp(30px, 5vw, 48px) var(--serif);
+  letter-spacing: -1.5px;
+  margin: 5px 0;
+}
+.groupRow h2 {
+  font: bold 26px var(--serif);
+  letter-spacing: -0.7px;
+  margin: 0;
+}
+.groupMeta,
+.groupHours,
+.groupBy {
+  color: var(--leaf);
+  font-weight: 600;
+  font-size: 14px;
+}
+.groupMeta {
+  margin: 10px 0;
+}
+.groupHours {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-top: 8px;
+}
+.groupPage p,
+.groupDialog p {
+  color: var(--muted);
+  font-size: 14px;
+  margin: 10px 0 16px;
+  line-height: 1.55;
+}
+.groupRow,
+.groupLine,
+.groupLinkRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.groupLinkRow input,
+.groupSearch {
+  border: 1px solid var(--line);
+  background: var(--paper);
+  border-radius: 10px;
+  min-width: 0;
+  padding: 10px 12px;
+  width: 100%;
+}
+.groupSearch {
+  margin: 16px 0;
+}
+.groupLinkRow {
+  margin: 16px 0 6px;
+}
+.groupText,
+.groupDanger {
+  color: var(--leaf);
+  font-weight: 600;
+  font-size: 14px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.groupRow .groupText,
+.groupDanger {
+  min-height: 39px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.groupDanger {
+  margin: 8px auto 0;
+  display: flex;
+  color: var(--accent);
+}
+.groupPrimary {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  background: var(--accent);
+  font-weight: 600;
+  color: white !important;
+  padding: 11px 15px;
+  min-height: 44px;
+  flex: none;
+  border-radius: 12px;
+  text-decoration: none;
+}
+.groupDialog > .groupPrimary {
+  width: 100%;
+}
+.groupDialog button:disabled,
+.groupPage button:disabled {
+  opacity: 0.48;
+}
+.groupDialog .groupWarning,
+.groupPage .groupWarning {
+  background: #fff0e2;
+  color: #912e17;
+  padding: 8px 12px;
+  font-size: 14px;
+  border-radius: 10px;
+}
+.groupPage > .groupWarning {
+  position: sticky;
+  top: 8px;
+  box-shadow: 0 0 0 1px #e3c7ad;
+  z-index: 2;
+}
+.groupGrid {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr;
+  gap: 20px;
+  align-items: start;
+}
+.groupCard {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  padding: 24px;
+  min-width: 0;
+}
+.groupBill {
+  position: sticky;
+  top: 16px;
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+}
+.groupFields {
+  display: grid;
+  grid-template-columns: 2fr 3fr;
+  gap: 12px;
+}
+.groupFields label {
+  min-width: 0;
+  margin: 0;
+  font-size: 14px;
+}
+.groupFields input,
+.groupFields select {
+  height: 44px;
+  font-size: 16px;
+}
+.groupLine {
+  border-top: 1px solid var(--line);
+  padding: 14px 0;
+  font-size: 14px;
+  color: var(--muted);
+}
+.groupLine strong {
+  font-size: 16px;
+  color: var(--ink);
+}
+.groupLine > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: flex-start;
+}
+.groupLine > div + div {
+  flex: none;
+  align-items: flex-end;
+}
+.groupCount button {
+  width: 39px;
+  height: 40px;
+}
+.groupCount strong {
+  font-size: 14px;
+  color: inherit;
+}
+.groupTotal {
+  border-top: 1px dashed #ddcebb;
+  padding: 14px 0;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  color: var(--muted);
+  gap: 5px;
+}
+.groupTotal > :nth-child(even) {
+  text-align: right;
+}
+.groupTotal strong {
+  font-size: 19px;
+  color: var(--ink);
+  margin-top: 6px;
+}
+@media (max-width: 760px) {
+  .groupGrid,
+  .groupFields {
+    grid-template-columns: 1fr;
+  }
+  .groupBill {
+    position: static;
+    max-height: none;
+  }
+  .groupCard,
+  dialog.groupDialog {
+    padding: 16px;
+  }
+  .groupHeader a:first-child {
+    font-size: 21px;
+  }
+  .groupHeader a:first-child svg {
+    width: 35px;
+  }
+  .groupIntro {
+    padding: 16px 0 4px;
+  }
+  .groupJump {
+    font-size: 14px;
+    padding: 6px 10px;
+  }
+  .groupHeader {
+    position: sticky;
+    top: 0;
+    background: #f5f0e7;
+  }
+  .groupBill {
+    scroll-margin-top: 80px;
+  }
+  .groupLinkRow input {
+    font-size: 16px;
+  }
+}

@@ -11,7 +11,7 @@ Sign in or create a demo account to open Genie chat. Try “Suggest something sp
 | Folder | Where to start |
 | --- | --- |
 | [frontend/](frontend/) | [Chat and cart](frontend/app/page.js), [request planner](frontend/app/api/genie/planner.mjs) and [MCP client](frontend/app/api/genie/client.mjs) |
-| [backend/](backend/) | [FastAPI and MCP tools](backend/main.py), [menu and pricing rules](backend/commerce.py), [PostgreSQL storage](backend/store.py) and [saved chats](backend/chats.py) |
+| [backend/](backend/) | [FastAPI and MCP tools](backend/main.py), [menu and pricing rules](backend/commerce.py), [PostgreSQL storage](backend/store.py), [group invitations](backend/groups.py) and [saved chats](backend/chats.py) |
 | [runtime/](runtime/) | [Service launcher](runtime/launch.py), [HTTP gateway](runtime/gateway.mjs), model and database setup |
 | [data/](data/) | Dataset setup and local storage for the original ZIP and extracted catalog |
 | [tests/](tests/) | [Python API tests](tests/python/) and [Node tests for the web app, gateway and MCP client](tests/node/) |
@@ -74,6 +74,16 @@ Try “Enakku 300 ku keela kaarama saapadu venum” for spicy food under ₹300.
 Genie can introduce suggestions in Tanglish and keeps checkout instructions in English. Review the current bill and use the confirmation button or an explicit “yes” for checkout.
 
 After a simulated checkout, try “Show my usual” or “En usual order kaatu”. Genie uses the latest ten orders for that account, skips cancellations and puts frequently ordered dishes first on ordinary searches. Recency breaks ties. “Order again” searches the latest uncancelled order in that window. You get current single-serving prices unless you ask for more. Choose a dish and review the new bill before confirming. If a dish no longer matches your location, restrictions or budget, Genie skips it. When a city is closed, previews are for browsing only.
+
+### Order with friends
+
+1. Sign in, set your delivery city and preferences, then choose **Group order** below the chat box. Your cart can be empty or already contain items.
+2. Choose **Create 6-hour link** and share it privately. Anyone with the link sees the city, display names, dishes, quantities and estimated bill. The page keeps your account, address, chats and personal profile private. End the invitation to revoke it early.
+3. Guests open the link in their own browsers, choose a restaurant and adjust their own servings. No bot account is required for the shared menu. The same browser cookie controls those picks, even if two people choose the same name. Keep the same browser to edit them. Only open kitchens matching the host’s restrictions appear.
+4. Reopen **Group order** to see updates. Use **update the list** after changing the cart or preferences. Remove unwanted guest picks, then choose **Import picks into cart**. This adds guest quantities once, checks the current limits and closes the link. A concurrent change requires another review.
+5. Review the combined cart and confirm the simulated order as usual. Each restaurant has its own delivery fee. Guests cannot confirm an order or access the host’s account. No payment or real delivery occurs.
+
+The host and guest pages refresh every eight seconds while visible. Invitations use PostgreSQL and the web app. The existing eight MCP tools and their confirmation rules stay the same.
 
 ### Saved conversations
 
@@ -156,6 +166,7 @@ Keep the model running. From a second PowerShell 7 terminal run the following ag
 ./evaluate.ps1
 node --test tests/node/security.test.mjs
 node tests/node/web-smoke.mjs
+node tests/node/group-smoke.mjs
 ```
 
 Each local evaluation writes `reports/latest.json`. Git ignores this file so rerunning the suite preserves the [published baseline](reports/eval-results.json). Set `EVAL_REPORT` to choose a different output file.

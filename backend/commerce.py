@@ -152,12 +152,23 @@ def travel(r, p):
     return math.ceil(4 * 12742 * math.asin(math.sqrt(min(1, h))))
 
 
+def prices(cart):
+    """Price the same dish quantities for the invitation and the final bill."""
+    subtotal = sum(dishes[key]["price"] * q * 100 for key, q in cart.items())
+    fee = 2000 * len({dishes[key]["restaurant_id"] for key in cart})
+    tax = subtotal * 5 // 100
+    return {
+        "subtotal_paise": subtotal,
+        "delivery_paise": fee,
+        "tax_paise": tax,
+        "total_paise": subtotal + tax + fee,
+    }
+
+
 def bill(cart, p):
     lines = [dict(dishes[key], quantity=q) for key, q in cart.items()]
-    subtotal = sum(d["price"] * d["quantity"] * 100 for d in lines)
-    fee = 2000 if lines else 0
-    tax = subtotal * 5 // 100
-    total = subtotal + tax + fee
+    amounts = prices(cart)
+    total = amounts["total_paise"]
     eta = None
     conflicts = []
     if lines:
@@ -171,10 +182,7 @@ def bill(cart, p):
             conflicts.append("BUDGET_EXCEEDED")
     return {
         "items": lines,
-        "subtotal_paise": subtotal,
-        "delivery_paise": fee,
-        "tax_paise": tax,
-        "total_paise": total,
+        **amounts,
         "estimated_minutes": eta,
         "conflicts": conflicts,
     }

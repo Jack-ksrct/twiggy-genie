@@ -1,10 +1,17 @@
 import { NextResponse } from 'next/server'
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { connect, rest } from './client.mjs'
 import { runTurn, invoke, refreshDish } from './planner.mjs'
 
 const secure = process.env.COOKIE_SECURE === '1'
 const cookie = secure ? '__Host-twiggy_session' : 'twiggy_session'
+const guestCookie = secure ? '__Host-twiggy_group' : 'twiggy_group'
+const hostActions = new Map([
+  ['groupImport', 'import'],
+  ['groupSync', 'sync'],
+  ['groupRemove', 'remove'],
+  ['groupClose', 'close'],
+])
 const chatRoutes = new Map([
   ['listChats', 'list'],
   ['readChat', 'read'],
@@ -60,8 +67,9 @@ export async function POST(request) {
   const { name, args = {} } = body
   if (name === 'guest')
     return Response.json({ error: 'SIGN_IN_REQUIRED' }, { status: 401 })
-  const token = request.cookies.get(cookie)?.value
-  const tag = request.headers.get('x-twiggy-session')
+  const invited = name === 'groupBrowse' || name === 'groupEdit'
+  const token = !invited && request.cookies.get(cookie)?.value
+  const tag = !invited && request.headers.get('x-twiggy-session')
   const opening = name === 'session' && !tag
   if (opening && !token) return Response.json(null)
   if (
@@ -76,6 +84,23 @@ export async function POST(request) {
   const auth = token ? 'Bearer ' + token : ''
   let client
   try {
+    if (invited) {
+      // A display name never grants edit rights. Keep the invitation identity
+      // separate from the signed-in account, even for a host previewing a link.
+      const prior = request.cookies.get(guestCookie)?.value
+      const known = /^[A-Za-z0-9_-]{32}$/.test(prior || '')
+      if (!known && name === 'groupEdit')
+        return Response.json({ error: 'GROUP_CHANGED' }, { status: 409 })
+      const participant = known ? prior : randomBytes(24).toString('base64url')
+      const path =
+        name === 'groupBrowse' ? '/api/group/browse' : '/api/group/edit'
+      const result = await rest(path, 'POST', { ...args, participant }, '')
+      const response = NextResponse.json(result, {
+        headers: { 'Cache-Control': 'private, no-store' },
+      })
+      if (!known) response.cookies.set(guestCookie, participant, options)
+      return response
+    }
     if (name === 'signup' || name === 'login') {
       const { keepGuestChats = false, ...fields } = args
       if (typeof keepGuestChats !== 'boolean' || (keepGuestChats && !token))
@@ -102,6 +127,7 @@ export async function POST(request) {
       if (token) await rest('/api/logout', 'POST', {}, auth)
       const response = NextResponse.json({ ok: true })
       clearCookie(response)
+      response.cookies.set(guestCookie, '', { ...options, maxAge: 0 })
       return response
     }
     if (!token) return Response.json({ error: 'Unauthorized' }, { status: 401 })
@@ -123,12 +149,28 @@ export async function POST(request) {
         'refreshDish',
         'preview_order',
         'clearSearch',
+        'groupImport',
       ].includes(name) &&
       !Number.isSafeInteger(args.version)
     )
       return Response.json({ error: 'STALE_CART' }, { status: 409 })
     if (name === 'profile')
       return Response.json(await rest('/api/profile', 'PUT', args, auth))
+    if (name === 'groupCurrent')
+      return Response.json(
+        await rest('/api/group/current', 'GET', undefined, auth),
+      )
+    if (name === 'groupCreate')
+      return Response.json(await rest('/api/group/create', 'POST', args, auth))
+    if (hostActions.has(name))
+      return Response.json(
+        await rest(
+          '/api/group/host/' + hostActions.get(name),
+          'POST',
+          args,
+          auth,
+        ),
+      )
     if (name === 'refreshDish')
       return Response.json(await refreshDish(auth, args))
     if (name === 'draft')
@@ -259,13 +301,19 @@ export async function POST(request) {
         { status: 409 },
       )
     const safe = message.match(
-      /CHAT_NOT_FOUND|SIGN_IN_REQUIRED|Invalid email or password|Account already exists|Invalid or expired token|BUDGET_EXCEEDED|PREVIEW_REQUIRED|BILL_CHANGED|UNAVAILABLE|RESTRICTED|TOO_LATE_TO_CANCEL|ETA_EXCEEDED|APPROVAL_REQUIRED|STALE_CART|SWITCH_REQUIRED|QUANTITY_LIMIT|ONE_RESTAURANT_ONLY/i,
+      /GROUP_NOT_FOUND|GROUP_CHANGED|GROUP_EMPTY|GROUP_FULL|HOST_CHANGED|CITY_MISMATCH|INVALID_LINE|ADDRESS_REQUIRED|CHAT_NOT_FOUND|SIGN_IN_REQUIRED|Invalid email or password|Account already exists|Invalid or expired token|BUDGET_EXCEEDED|PREVIEW_REQUIRED|BILL_CHANGED|UNAVAILABLE|RESTRICTED|TOO_LATE_TO_CANCEL|ETA_EXCEEDED|APPROVAL_REQUIRED|STALE_CART|SWITCH_REQUIRED|QUANTITY_LIMIT|ONE_RESTAURANT_ONLY/i,
     )
     return Response.json(
       {
         error: safe?.[0] || 'Request failed. Check your details and try again.',
       },
-      { status: 400 },
+      {
+        status:
+          [404, 409, 422].includes(error.status) &&
+          (invited || hostActions.has(name))
+            ? error.status
+            : 400,
+      },
     )
   } finally {
     await client?.close()

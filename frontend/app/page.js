@@ -27,6 +27,7 @@ import {
 import Genie, { Tiffin } from './Genie'
 import ChatSidebar from './ChatSidebar'
 import Home from './Home'
+import GroupHost from './GroupHost'
 import { normalizeRequest, selectionRequest } from './language.mjs'
 import {
   historicalMessages,
@@ -632,6 +633,7 @@ function Chat({ initial }) {
   const [historyError, setHistoryError] = useState('')
   const [loadingEarlier, setLoadingEarlier] = useState(false)
   const [notice, setNotice] = useState(null)
+  const [groupOpen, setGroupOpen] = useState(false)
   const lastAdded = useRef(null)
   const [pendingServings, setPendingServings] = useState(null)
   useEffect(() => {
@@ -1192,6 +1194,11 @@ function Chat({ initial }) {
     if (!text || busy) return
     setInput('')
     setDrawer(false)
+    // Keep pasted invitations out of chat history and model prompts.
+    const invite = text.match(/\/group\/([a-zA-Z0-9_-]{32})(?![a-zA-Z0-9_-])/)
+    if (invite) return setGroupOpen(invite[1])
+    if (/^(?:start |open )?group order(?:ing)?$/i.test(text))
+      return setGroupOpen(true)
     run(async () => {
       say(text, { user: true })
       await saveChat()
@@ -1827,6 +1834,24 @@ function Chat({ initial }) {
                 <ArrowUp />
               </button>
             </form>
+            <GroupHost
+              open={groupOpen}
+              setOpen={setGroupOpen}
+              call={call}
+              disabled={busy || !sessionTag}
+              cart={cart}
+              onStale={() => run(async () => sync(await call('me')))}
+              onImport={(c) =>
+                run(async () => {
+                  setCart(c)
+                  setFilters(c.limits)
+                  setQuote(null)
+                  retirePicks()
+                  setDrawer(true)
+                  say('Group picks added. Check the combined bill before confirming.')
+                })
+              }
+            />
             <small>
               <ShieldCheck size={14} /> Review your bill before confirming your
               order.

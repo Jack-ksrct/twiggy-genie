@@ -20,7 +20,7 @@ from psycopg_pool import PoolTimeout
 from pydantic import Field, StrictBool, StrictInt, field_validator
 from starlette.concurrency import run_in_threadpool
 
-from . import chats, contracts, store
+from . import chats, contracts, groups, store
 from .commerce import (
     IST,
     Input,
@@ -991,6 +991,82 @@ def submit(body: Placement, s=web_session):
 @app.get("/api/orders/{key}")
 def tracking(key: str, s=web_session):
     return store.advance(s.db, key, s.owner)
+
+
+@app.post("/api/group/browse")
+def group_browse(body: groups.Invite):
+    return groups.guest(body, now())
+
+
+@app.post("/api/group/edit")
+def group_edit(body: groups.Edit):
+    return groups.guest(body, now())
+
+
+@app.get("/api/group/current")
+def group_current(s=web_session):
+    row = groups.find(s.db, None, owner=s.owner)
+    return groups.view(row, now(), cart=basket_items(s)) if row else None
+
+
+@app.post("/api/group/create")
+def group_create(body: Revision, s=web_session):
+    body.check(s)
+    return groups.create(s, basket_items(s), now())
+
+
+@app.post("/api/group/host/{action}")
+def group_manage(
+    action: Literal["close", "sync", "remove", "import"],
+    body: groups.HostAction,
+    s=web_session,
+):
+    row = groups.host_row(s, body)
+    _, city, payload, _ = row
+    if action == "close":
+        groups.close(s, body.code)
+        return {"closed": True}
+    Revision(version=body.version).check(s)
+    if city != s.base.city:
+        raise HTTPException(409, "CITY_MISMATCH")
+    cart = basket_items(s)
+    if action == "import":
+        if cart != payload["host"]:
+            raise HTTPException(409, "HOST_CHANGED")
+        if not payload["items"]:
+            raise HTTPException(409, "GROUP_EMPTY")
+        # Only add friends' servings. The read-only host snapshot is already
+        # in the cart. Reprice and enforce the live profile in this transaction.
+        for entry in payload["items"]:
+            key = entry["dish_id"]
+            cart[key] = cart.get(key, 0) + entry["quantity"]
+            if cart[key] > 99:
+                raise HTTPException(409, "QUANTITY_LIMIT")
+        update = CartEdit(
+            version=s.version,
+            grouped=True,
+            items=[
+                Line(
+                    restaurant_id=dishes[key]["restaurant_id"], dish_id=key, quantity=q
+                )
+                for key, q in cart.items()
+            ],
+        )
+        result = replace_cart(update, s)
+        groups.close(s, body.code)
+        return result
+    if action == "sync":
+        payload.update(groups.snapshot(s, cart))
+        if any(q > 99 for q in groups.totals(payload)[0].values()):
+            raise HTTPException(409, "QUANTITY_LIMIT")
+    else:
+        items = payload["items"]
+        target = next((i for i in items if i["id"] == body.line_id), None)
+        if not target:
+            raise HTTPException(409, "INVALID_LINE")
+        items.remove(target)
+    groups.save(s.db, row)
+    return groups.view(row, now(), cart=cart)
 
 
 @app.post("/api/orders/{key}/cancel")

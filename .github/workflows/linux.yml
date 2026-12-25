@@ -61,6 +61,7 @@ jobs:
         run: |
           docker exec twiggy node --test tests/node/security.test.mjs
           docker exec twiggy node tests/node/web-smoke.mjs
+          docker exec twiggy node tests/node/group-smoke.mjs
           docker exec -e TWIGGY_API=http://127.0.0.1:8080 twiggy node tests/node/mcp-smoke.mjs --discovery-only-if-closed
           docker stats --no-stream twiggy
       - name: Run checkout and the original 40 intents at 19:00 IST
