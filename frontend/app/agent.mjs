@@ -77,7 +77,19 @@ export function latestPick(messages, index) {
   return result?.stale ? undefined : result?.picks?.[index]
 }
 
+function checkServings(servings) {
+  if (!Number.isInteger(servings) || servings < 1 || servings > 99)
+    throw Error('QUANTITY_LIMIT')
+}
+
+export function servingOffer(dish, servings) {
+  if (servings == null) return dish
+  checkServings(servings)
+  return { ...dish, servings, total_paise: dish.price * servings * 105 + 2000 }
+}
+
 export function resolveSelection(selection, menu, items, lastAdded) {
+  if (selection.servings != null) checkServings(selection.servings)
   const choices = menu?.picks ?? menu?.previews ?? []
   const last = items.find((item) => item.id === lastAdded)
   const dish =
@@ -90,14 +102,8 @@ export function resolveSelection(selection, menu, items, lastAdded) {
             ? items[0]
             : null))
   if (!dish) return null
-  const servings = selection.servings ?? dish.servings ?? 1
-  if (servings < 1 || servings > 99) throw Error('QUANTITY_LIMIT')
   return {
-    dish: {
-      ...dish,
-      servings,
-      total_paise: dish.price * servings * 105 + 2000,
-    },
+    dish: servingOffer(dish, selection.servings ?? dish.servings ?? 1),
     preview: !!menu?.previews?.includes(dish),
   }
 }

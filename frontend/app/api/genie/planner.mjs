@@ -165,7 +165,10 @@ export async function runTurn(
     }
   const t = normalized
   const tanglish = isTanglish(text)
-  if (selectionRequest(t))
+  if (
+    selectionRequest(t) ||
+    /^(?:please )?add(?: to (?:my |the )?cart)?(?: please)?$/.test(t)
+  )
     return {
       kind: 'clarify',
       message: 'Which dish on your latest menu should I add?',

@@ -54,6 +54,7 @@ import {
   rank,
   matches,
   resolveSelection,
+  servingOffer,
   spiceLabels,
   orderStatus,
 } from './agent.mjs'
@@ -632,7 +633,7 @@ function Chat({ initial }) {
   const [loadingEarlier, setLoadingEarlier] = useState(false)
   const [notice, setNotice] = useState(null)
   const lastAdded = useRef(null)
-  const pendingServings = useRef(null)
+  const [pendingServings, setPendingServings] = useState(null)
   useEffect(() => {
     if (!notice) return
     const timer = setTimeout(() => setNotice(null), 2500)
@@ -642,7 +643,7 @@ function Chat({ initial }) {
     const item = updated.items.find((line) => line.id === id)
     if (!item || quantity <= 0) return
     lastAdded.current = id
-    pendingServings.current = null
+    setPendingServings(null)
     setNotice((old) => ({
       name: item.name,
       quantity,
@@ -701,7 +702,7 @@ function Chat({ initial }) {
   function selectThread(tag, id, page, remember = true) {
     setNotice(null)
     lastAdded.current = null
-    pendingServings.current = null
+    setPendingServings(null)
     thread.current = id ? { id, create: false, queue: [] } : null
     if (remember) rememberThread(tag, id)
     setBefore(page?.before ?? null)
@@ -811,7 +812,7 @@ function Chat({ initial }) {
   }
   function retirePicks() {
     lastAdded.current = null
-    pendingServings.current = null
+    setPendingServings(null)
     setMessages((list) => list.map(retireMenu))
   }
   function chooseDish(d) {
@@ -1198,8 +1199,8 @@ function Chat({ initial }) {
       if (/^(yes|confirm|yes please|place order)$/.test(rawReply))
         return confirm()
       const t = normalizeRequest(text)
-      const selection = selectionRequest(t, pendingServings.current)
-      pendingServings.current = null
+      const selection = selectionRequest(t, pendingServings)
+      setPendingServings(null)
       if (
         /^(?:(?:change|edit|update|set) (?:my )?)?(?:meal preferences?|food preferences?|preferences?|diet|allergens?|budget)(?: to .+)?$/.test(
           t,
@@ -1292,11 +1293,12 @@ function Chat({ initial }) {
           return match.preview || !open ? checkPreview(d, open) : chooseDish(d)
         }
         if (menu?.picks?.length || menu?.previews?.length) {
-          pendingServings.current = selection.servings ?? 1
+          const servings = selection.servings ?? 1
+          setPendingServings(servings)
           return say(
             'Which dish should I add × ' +
-              pendingServings.current +
-              '? Choose a menu position, like “first” or “second”.',
+              servings +
+              '? Tap a dish above or reply with its position, like “first” or “second”.',
           )
         }
         return say('Which meal would you like me to look up?')
@@ -1642,7 +1644,8 @@ function Chat({ initial }) {
                         {m.stale && (
                           <small>Earlier suggestions · Search updated</small>
                         )}
-                        {(m.picks ?? m.previews)?.map((d) => {
+                        {(m.picks ?? m.previews)?.map((dish) => {
+                          const d = servingOffer(dish, pendingServings)
                           const open =
                             serviceHours(d.r.open_hours, now)?.open !== false
                           return (

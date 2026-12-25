@@ -12,6 +12,7 @@ import {
   foodQuery,
   foodTerms,
   resolveSelection,
+  servingOffer,
   latestPick,
   orderStatus,
   withQuantity,
@@ -201,7 +202,7 @@ test('casual Tanglish keeps real dish keywords, spice and the new budget', () =>
   assert.deepEqual(rank(rows, hotter, parse(hotter)), [rows[0]])
 })
 
-test('relative quantities require one clear reference and never select a stale menu', () => {
+test('relative quantities require one clear reference and never select a stale menu', async () => {
   const menu = {
     picks: [
       { id: 'a', name: 'Biryani', price: 200 },
@@ -221,7 +222,19 @@ test('relative quantities require one clear reference and never select a stale m
     'a',
   )
   const second = selectionRequest('second', 2)
-  assert.equal(resolveSelection(second, menu, [], null).dish.servings, 2)
+  const tapped = servingOffer(menu.picks[1], 2)
+  assert.equal(tapped.total_paise, 23000)
+  assert.deepEqual(resolveSelection(second, menu, [], null).dish, tapped)
+  assert.equal(menu.picks[1].servings, undefined)
+  assert.throws(
+    () => resolveSelection({ servings: 100 }, menu, [], null),
+    /QUANTITY_LIMIT/,
+  )
+  for (const text of ['bro add pannu', 'please add to my cart']) {
+    const reply = await runTurn('', text)
+    assert.equal(reply.kind, 'clarify')
+    assert.deepEqual(reply.trace, [])
+  }
   assert.equal(resolveSelection(second, { stale: true }, [], null), null)
   assert.equal(selectionRequest('first'), null)
   assert.equal(selectionRequest('add the second one').index, 1)

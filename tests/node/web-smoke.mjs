@@ -41,7 +41,10 @@ async function post(name, args, expected = 200) {
   if (name === 'turn' && expected === 200) {
     const stream = (await res.text()).trim().split('\n').map(JSON.parse)
     assert.ok(stream.some((r) => r.progress))
-    assert.ok(stream.some((r) => r.reply))
+    assert.equal(
+      stream.some((r) => !!r.reply),
+      stream.at(-1).result?.kind !== 'added',
+    )
     return stream.at(-1).result
   }
   const result = await res.json()
@@ -124,6 +127,17 @@ assert.deepEqual(revised.limits, {})
 assert.equal(revised.profile.city, 'Bengaluru')
 // Both fixtures are open 10:00–23:00 IST. Avoid crossing a closing boundary.
 const minutes = (Math.floor(Date.now() / 60000) + 330) % 1440
+const spicyRequest = 'bro karamana sapadu oru 500 kulla suggest pannu bro'
+function checkSpicy(result, dishes) {
+  assert.equal(result.limits.cap, 50000)
+  assert.equal(result.limits.spice, 1)
+  assert.ok(dishes?.length)
+  for (const dish of dishes) {
+    assert.equal(dish.veg_type, 'nonveg')
+    assert.ok(dish.spice_level >= 4 && dish.total_paise <= 50000)
+    assert.equal(dish.total_paise, dish.price * 105 + 2000)
+  }
+}
 if (minutes >= 120 && minutes < 598) {
   await post('profile', {
     version: revised.cart.version,
@@ -142,6 +156,9 @@ if (minutes >= 120 && minutes < 598) {
       assert.ok(d.total_paise < amount * 100)
     }
   }
+  const spicy = await post('turn', { text: spicyRequest })
+  assert.equal(spicy.kind, 'upcoming')
+  checkSpicy(spicy, spicy.previews)
   const later = await post('turn', { text: 'order chicken under 500' })
   assert.equal(later.kind, 'upcoming')
   assert.ok(!later.trace.includes('add_to_cart'))
@@ -378,6 +395,20 @@ if (minutes >= 600 && minutes < 1378) {
     ),
   )
   console.log('Chennai non-veg biryani search and live price recheck passed')
+  const spicy = await post('turn', {
+    text: spicyRequest,
+    subject: biryani.subject,
+  })
+  assert.equal(spicy.kind, 'suggest')
+  checkSpicy(spicy, spicy.picks)
+  const addition = await post('turn', { text: 'bro chicken biryani add pannu' })
+  assert.equal(addition.kind, 'added')
+  assert.equal(addition.message, '')
+  assert.equal(addition.cart.items[0].id, addition.added.id)
+  assert.equal(addition.cart.items[0].quantity, 1)
+  assert.deepEqual((await post('me')).basket.items, addition.cart.items)
+  await post('reset', { version: addition.cart.version })
+  console.log('Spicy Tanglish search and silent cart addition passed')
   await post('logout')
   console.log(
     'Saved dish refresh, combined checkout, quantities and cancellation passed',
