@@ -7,7 +7,7 @@ import GroupCart, { useGroup, Servings } from '../../GroupCart'
 import { api, money, serviceHours } from '../../agent.mjs'
 
 export default function GroupOrder({ code }) {
-  const [name, setName] = useState('')
+  const [name, setName] = useState(null)
   const [query, setQuery] = useState('')
   const [selected, setSelected] = useState(null)
   const browse = (restaurant_id) =>
@@ -18,6 +18,7 @@ export default function GroupOrder({ code }) {
   const restaurant = data?.restaurants.find((r) => r.id === data.restaurant_id)
   const hours = restaurant && serviceHours(restaurant.open_hours, Date.now())
   const mine = data?.items.filter((line) => line.mine) || []
+  const displayName = name ?? mine[0]?.guest ?? ''
   function select(id) {
     change(() =>
       browse(id).then((result) => {
@@ -36,7 +37,7 @@ export default function GroupOrder({ code }) {
         revision: data.revision,
         dish_id: dish.dish_id || dish.id,
         quantity,
-        name: name.trim() || 'Guest',
+        name: displayName.trim() || 'Guest',
       }).then((result) => {
         if (restaurant_id !== data.restaurant_id) setQuery('')
         setSelected(result.restaurant_id)
@@ -104,8 +105,8 @@ export default function GroupOrder({ code }) {
                   <input
                     maxLength={32}
                     autoComplete="off"
-                    placeholder={mine[0]?.guest || 'Guest'}
-                    value={name}
+                    placeholder="Guest"
+                    value={displayName}
                     onChange={(e) => setName(e.target.value)}
                   />
                 </label>
@@ -152,6 +153,9 @@ export default function GroupOrder({ code }) {
                       <div className="groupLine" key={d.id}>
                         <div>
                           <strong>{d.name}</strong>
+                          <span>
+                            ★ {d.rating} · {d.prep_minutes} min prep
+                          </span>
                           <span>
                             {
                               { veg: 'Veg', nonveg: 'Non-veg', egg: 'Egg' }[

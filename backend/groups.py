@@ -150,6 +150,7 @@ def view(row, instant, *, participant=None, restaurant_id=None, cart=None):
                     "spice_level",
                     "allergens",
                     "rating",
+                    "prep_minutes",
                 )
             }
             for d in menus.get(selected, [])
@@ -221,14 +222,18 @@ def edit(row, actor, body, instant):
             raise HTTPException(409, "RESTRICTED")
         if not available(restaurants[d["restaurant_id"]], city, instant):
             raise HTTPException(409, "UNAVAILABLE")
+    name = " ".join(body.name.split()) or "Guest"
+    if name.casefold() in {"host", "you"}:
+        name = "Guest"
+    # Apply a display-name edit consistently to this guest's servings only.
+    for line in items:
+        if line["participant"] == actor:
+            line["name"] = name
     if entry:
         entry["quantity"] = body.quantity
     else:
         if len(items) >= 100:
             raise HTTPException(409, "GROUP_FULL")
-        name = " ".join(body.name.split()) or "Guest"
-        if name.casefold() == "host":
-            name = "Guest"
         items.append(
             {
                 "id": token_urlsafe(12),

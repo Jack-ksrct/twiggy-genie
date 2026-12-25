@@ -160,6 +160,24 @@ class GroupTests(unittest.TestCase):
         self.assertEqual(self.edit(2, quantity=0).json()["items"], [])
         self.assertEqual(self.edit(3).json()["detail"], "RESTRICTED")
 
+    def test_menu_variants_and_guest_name_after_reopening(self):
+        self.start()
+        self.edit(0).raise_for_status()
+        self.edit(1, participant="B" * 32).raise_for_status()
+        self.edit(2, DOSA, name="  New   Sam ").raise_for_status()
+        reopened = client.post(
+            "/api/group/browse", json=self.invite | {"restaurant_id": "R007"}
+        ).json()
+        self.assertEqual(
+            [i["guest"] for i in reopened["items"]], ["New Sam", "Sam", "New Sam"]
+        )
+        variants = {
+            (d["rating"], d["prep_minutes"])
+            for d in reopened["menu"]
+            if d["name"] == "Rasmalai"
+        }
+        self.assertEqual(variants, {(3.1, 12), (3.2, 15)})
+
     def test_simultaneous_writes_and_imports_have_one_winner(self):
         self.start()
         with ThreadPoolExecutor(max_workers=2) as pool:
