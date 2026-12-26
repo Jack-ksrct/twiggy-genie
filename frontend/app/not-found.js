@@ -1,10 +1,19 @@
 import Link from 'next/link'
 import Genie from './Genie'
-import './home.css'
 
 export default function NotFound() {
   return (
-    <main className="home" style={{ alignItems: 'center', justifyContent: 'center' }}>
+    <main
+      style={{
+        minHeight: '100dvh',
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        background:
+          'radial-gradient(ellipse at 24% 36%, #fff3d7, transparent 52%), #fcf8ef',
+      }}
+    >
       <div className="homeIntro" style={{ maxWidth: 460, padding: 24, textAlign: 'center' }}>
         <Genie size={140} />
         <h1 style={{ fontSize: 'clamp(34px, 6vw, 52px)' }}>
