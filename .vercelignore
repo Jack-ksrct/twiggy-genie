@@ -1,0 +1,20 @@
+# Local-only files excluded from Vercel CLI uploads. The Docker build keeps
+# its own allowlist in .dockerignore.
+.venv/
+.ruff_cache/
+.freebuff/
+.vercel/
+.env*
+.git/
+**/__pycache__/
+*.pyc
+*.log
+frontend/.next/
+frontend/node_modules/
+runtime/node_modules/
+runtime/deps/node_modules/
+runtime/private/
+runtime/model.gguf
+runtime/package.json
+data/
+reports/latest.json
