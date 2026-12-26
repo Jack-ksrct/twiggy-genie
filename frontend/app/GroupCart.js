@@ -6,6 +6,8 @@ import { money } from './agent.mjs'
 import './group.css'
 
 const messages = {
+  GROUP_IMPORTED: 'The host already imported this group order into their cart.',
+  GROUP_CLOSED: 'The host closed this group order.',
   GROUP_NOT_FOUND: 'This invitation has expired or the host closed it.',
   GROUP_CHANGED:
     'Someone else changed the list. Check the refreshed quantities and try again.',
@@ -24,6 +26,8 @@ const messages = {
   QUANTITY_LIMIT: 'The group can have up to 99 servings of the same dish.',
   ETA_EXCEEDED: 'This dish exceeds the host’s delivery time limit.',
   INVALID_LINE: 'This pick is no longer on the list. Refresh and try again.',
+  INVALID_NAME:
+    'Please use a display name without invisible direction-control characters.',
   SESSION_CHANGED: 'Your sign-in changed. Please reload Twiggy.',
 }
 function describe(e) {
@@ -32,29 +36,82 @@ function describe(e) {
   )
 }
 
-// Only one write at a time. A poll started before an edit must never replace
-// its newer result, even if the network returns those responses out of order.
-export function useGroup(load) {
+// Writes are serialized so a quick Remove followed by + Add executes in order
+// instead of dropping the second tap. Reads carry a sequence number so a slow
+// poll can never overwrite a newer write result.
+const terminalReason = (message) =>
+  message === 'GROUP_IMPORTED'
+    ? 'imported'
+    : message === 'GROUP_CLOSED'
+      ? 'closed'
+      : message === 'GROUP_NOT_FOUND'
+        ? 'expired'
+        : null
+
+export function useGroup(load, formatError) {
   const [data, setData] = useState(undefined)
   const [error, setError] = useState('')
+  const [detail, setDetail] = useState(null)
   const [busy, setBusy] = useState(false)
+  const [pendingKey, setPendingKey] = useState(null)
+  const [closed, setClosed] = useState(null)
   const latest = useRef(0)
-  const writing = useRef(false)
+  const active = useRef(0)
+  const dataRef = useRef(undefined)
+  const errorRef = useRef('')
+  const format = useRef(formatError)
   const read = useRef(load)
   useEffect(() => {
     read.current = load
+    format.current = formatError
   })
+  const apply = (next) => {
+    dataRef.current = next
+    setData(next)
+  }
+  const fail = (e) => {
+    const message = format.current
+      ? format.current(e, dataRef.current)
+      : describe(e)
+    errorRef.current = message
+    setError(message)
+    setDetail(e.details || null)
+  }
+  const clearError = () => {
+    errorRef.current = ''
+    setError('')
+    setDetail(null)
+  }
+  const markClosed = (reason) => {
+    apply(null)
+    setClosed(reason)
+    clearError()
+  }
   async function refresh(quiet = false) {
-    if (writing.current) return
+    // A read never runs across a write: the write result is the newer state.
+    if (quiet && active.current) return null
     const id = ++latest.current
-    if (!quiet) setError('')
+    if (!quiet) clearError()
     try {
       const next = await read.current()
-      if (id === latest.current) setData(next)
+      if (id !== latest.current || active.current) return next
+      // A successful refresh reconciles the shared state, including stale
+      // budget messages once someone removes a pick or the limit changes.
+      if (
+        quiet &&
+        errorRef.current &&
+        JSON.stringify(next) !== JSON.stringify(dataRef.current)
+      )
+        clearError()
+      setClosed(null)
+      apply(next)
+      return next
     } catch (e) {
-      if (id !== latest.current) return
-      if (e.message === 'GROUP_NOT_FOUND') setData(null)
-      setError(describe(e))
+      if (id !== latest.current) return null
+      const reason = terminalReason(e.message)
+      if (reason) return markClosed(reason)
+      fail(e)
+      return null
     }
   }
   useEffect(() => {
@@ -70,35 +127,66 @@ export function useGroup(load) {
     }, 8000)
     return () => clearInterval(interval)
   }, [!!data])
-  async function change(request, done = setData, stale) {
-    if (writing.current) return
-    writing.current = true
+  function change(request, done = apply, stale, key = null) {
     latest.current++
+    active.current++
     setBusy(true)
-    setError('')
-    let retry = false
-    try {
-      done(await request())
-    } catch (e) {
-      setError(describe(e))
-      if (e.message === 'STALE_CART') stale?.()
-      if (e.message === 'GROUP_NOT_FOUND') setData(null)
-      else retry = true
-    } finally {
-      writing.current = false
-      setBusy(false)
-      if (retry) refresh(true)
+    setPendingKey(key)
+    clearError()
+    const task = async () => {
+      let reconcile = false
+      try {
+        const result = await request()
+        done(result)
+        // Any read that started before this write must not overwrite it.
+        latest.current++
+        return result
+      } catch (e) {
+        if (e.message === 'STALE_CART') stale?.()
+        const reason = terminalReason(e.message)
+        if (reason) markClosed(reason)
+        else {
+          fail(e)
+          reconcile = true
+        }
+        return null
+      } finally {
+        active.current--
+        if (!active.current) {
+          setBusy(false)
+          setPendingKey(null)
+          if (reconcile) refresh(true)
+        } else if (pendingKey === key) setPendingKey(null)
+      }
     }
+    // Chain every write behind the previous one, even if another is in flight.
+    const next = Promise.resolve().then(task)
+    queue.current = queue.current.then(() => next, () => next)
+    return next
   }
-  return { data, error, busy, change, refresh }
+  const queue = useRef(Promise.resolve())
+  // Queued writes run after earlier ones, so they must read the live revision
+  // at execution time instead of the revision captured when the tap happened.
+  const revision = () => dataRef.current?.revision ?? 0
+  return {
+    data,
+    error,
+    detail,
+    busy,
+    pendingKey,
+    closed,
+    revision,
+    change,
+    refresh,
+  }
 }
 
-export function Servings({ dish, count, edit, busy, available = true }) {
+export function Servings({ dish, count, edit, busy, available = true, pending = false }) {
   return (
     <div className="groupCount">
       <button
         type="button"
-        disabled={busy}
+        disabled={busy || pending}
         aria-label={'Decrease ' + dish.name}
         onClick={() => edit(dish, count - 1)}
       >
@@ -107,7 +195,7 @@ export function Servings({ dish, count, edit, busy, available = true }) {
       <strong>{count}</strong>
       <button
         type="button"
-        disabled={!available || count >= 99 || busy}
+        disabled={!available || count >= 99 || busy || pending}
         aria-label={'Increase ' + dish.name}
         onClick={() => edit(dish, count + 1)}
       >
@@ -117,7 +205,13 @@ export function Servings({ dish, count, edit, busy, available = true }) {
   )
 }
 
-export default function GroupCart({ data, edit, remove, busy }) {
+export default function GroupCart({
+  data,
+  edit,
+  remove,
+  busy,
+  pendingKey = null,
+}) {
   return (
     <div className="groupList">
       {!data.items.length && (
@@ -146,12 +240,13 @@ export default function GroupCart({ data, edit, remove, busy }) {
                 available={line.available}
                 edit={edit}
                 busy={busy}
+                pending={pendingKey === 'dish:' + (line.dish_id || line.id)}
               />
             )}
             {remove && line.id && (
               <button
                 className="groupText"
-                disabled={busy}
+                disabled={busy || pendingKey === 'line:' + line.id}
                 onClick={() => remove(line.id)}
                 aria-label={'Remove ' + line.guest + '’s ' + line.name}
               >
@@ -171,6 +266,32 @@ export default function GroupCart({ data, edit, remove, busy }) {
         <span>{money(data.tax_paise)}</span>
         <strong>Group total</strong>
         <strong>{money(data.total_paise)}</strong>
+        {data.budget_paise != null && (
+          <>
+            <span>Host’s budget</span>
+            <span>{money(data.budget_paise)}</span>
+          </>
+        )}
+        {data.limit_paise != null &&
+          data.limit_paise !== data.budget_paise && (
+            <>
+              <span>Current limit ({data.limit_source})</span>
+              <span>{money(data.limit_paise)}</span>
+            </>
+          )}
+        {data.limit_paise != null && (
+          <>
+            <span>Remaining</span>
+            <span className={data.over_budget ? 'groupWarning' : undefined}>
+              {data.over_budget
+                ? 'Over by ' + money(data.total_paise - data.limit_paise)
+                : money(data.limit_paise - data.total_paise)}
+            </span>
+          </>
+        )}
+        <small className="groupIncludes">
+          Total includes delivery and tax.
+        </small>
       </div>
     </div>
   )

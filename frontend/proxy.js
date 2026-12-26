@@ -16,7 +16,7 @@ export function proxy(request) {
     "frame-ancestors 'none'",
     "base-uri 'none'",
     "form-action 'self'",
-    dev ? "connect-src 'self' ws:" : "connect-src 'self'",
+    `connect-src 'self' https://api.open-meteo.com${dev ? ' ws:' : ''}`,
   ].join('; ')
   const headers = new Headers(request.headers)
   headers.set('Content-Security-Policy', policy)

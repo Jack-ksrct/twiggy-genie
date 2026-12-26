@@ -1,54 +1,126 @@
 'use client'
 
 import { useState } from 'react'
-import { RefreshCw, ShoppingBag, Plus, Clock3 } from 'lucide-react'
+import { RefreshCw, ShoppingBag, Plus, Clock3, Check } from 'lucide-react'
 import Genie from '../../Genie'
 import GroupCart, { useGroup, Servings } from '../../GroupCart'
 import { api, money, serviceHours } from '../../agent.mjs'
 
+const validationError = (value) => {
+  const name = (value || '').trim()
+  if (/\p{Cf}/u.test(name)) return 'INVALID_NAME'
+  return ''
+}
+
 export default function GroupOrder({ code }) {
-  const [name, setName] = useState(null)
+  const [draftName, setDraftName] = useState(null)
+  const [savedName, setSavedName] = useState(null)
+  const [nameNotice, setNameNotice] = useState('')
+  const [nameError, setNameError] = useState('')
+  const [savingName, setSavingName] = useState(false)
   const [query, setQuery] = useState('')
   const [selected, setSelected] = useState(null)
   const browse = (restaurant_id) =>
     api('', 'groupBrowse', { code, restaurant_id })
-  const { data, error, refresh, change, busy } = useGroup(() =>
-    browse(selected),
-  )
+  const {
+    data,
+    error,
+    detail,
+    busy,
+    closed,
+    refresh,
+    change,
+    revision,
+    pendingKey,
+  } = useGroup(() => browse(selected))
   const restaurant = data?.restaurants.find((r) => r.id === data.restaurant_id)
   const hours = restaurant && serviceHours(restaurant.open_hours, Date.now())
   const mine = data?.items.filter((line) => line.mine) || []
-  const displayName = name ?? mine[0]?.guest ?? ''
+  const displayName = savedName ?? data?.name ?? mine[0]?.guest ?? ''
+  const nameInput = draftName ?? displayName
   function select(id) {
-    change(() =>
-      browse(id).then((result) => {
-        setSelected(result.restaurant_id)
-        setQuery('')
-        return result
-      }),
-    )
+    change(() => browse(id), undefined, undefined, 'browse').then((result) => {
+      if (!result) return
+      setSelected(result.restaurant_id)
+      setQuery('')
+    })
   }
   function edit(dish, quantity) {
     const restaurant_id = dish.restaurant_id
-    change(() =>
-      api('', 'groupEdit', {
-        code,
-        restaurant_id,
-        revision: data.revision,
-        dish_id: dish.dish_id || dish.id,
-        quantity,
-        name: displayName.trim() || 'Guest',
-      }).then((result) => {
-        if (restaurant_id !== data.restaurant_id) setQuery('')
-        setSelected(result.restaurant_id)
-        return result
-      }),
+    // Read the revision when this queued write actually runs, so a quick
+    // Remove followed by + Add cannot be rejected with a stale revision.
+    change(
+      () =>
+        api('', 'groupEdit', {
+          code,
+          restaurant_id,
+          revision: revision(),
+          dish_id: dish.dish_id || dish.id,
+          quantity,
+          name: displayName.trim() || 'Guest',
+        }).then((result) => {
+          if (restaurant_id !== data.restaurant_id) setQuery('')
+          setSelected(result.restaurant_id)
+          return result
+        }),
+      undefined,
+      undefined,
+      'dish:' + (dish.dish_id || dish.id),
     )
+  }
+  async function saveName() {
+    const value = (draftName ?? displayName).trim()
+    const invalid = validationError(value)
+    if (invalid) {
+      setNameError(
+        'Please use a display name without invisible direction-control characters.',
+      )
+      setNameNotice('')
+      return
+    }
+    setNameError('')
+    setNameNotice('')
+    setSavingName(true)
+    try {
+      const result = await change(
+        () => api('', 'groupName', { code, name: value || 'Guest' }),
+        undefined,
+        undefined,
+        'name',
+      )
+      if (!result) return
+      setSavedName(
+        result.name ||
+          result.items.find((line) => line.mine)?.guest ||
+          value ||
+          'Guest',
+      )
+      setDraftName(null)
+      setNameNotice('Name saved')
+    } finally {
+      setSavingName(false)
+    }
   }
   const dishes =
     data?.menu.filter((d) =>
       d.name.toLowerCase().includes(query.trim().toLowerCase()),
     ) || []
+  const budget = detail?.error === 'BUDGET_EXCEEDED' ? detail : null
+  const closedCopy =
+    closed === 'imported'
+      ? {
+          title: 'Picks already imported',
+          body: 'The host imported this group order into their cart. This link is now closed and can’t take more picks.',
+        }
+      : closed === 'closed'
+        ? {
+            title: 'Invitation closed',
+            body: 'The host closed this group order. Ask the host for a new link to start another group order.',
+          }
+        : {
+            title: 'Invitation expired or closed',
+            body: 'Ask the host for a new link to start another group order.',
+          }
   return (
     <div className="groupPage" role="main">
       <div className="groupRow groupHeader">
@@ -62,30 +134,74 @@ export default function GroupOrder({ code }) {
           </a>
         )}
       </div>
-      {error && (
+      {nameError && (
+        <div role="alert" className="groupWarning">
+          {nameError}
+        </div>
+      )}
+      {error && !closed && !budget && (
         <div role="alert" className="groupWarning">
           {error}{' '}
           <button
-            className="groupText"
             disabled={busy}
+            className="groupText"
             onClick={() => refresh()}
           >
             Refresh
           </button>
         </div>
       )}
+      {budget && (
+        <div role="alert" className="groupBudgetAlert">
+          <strong>Over the host’s limit</strong>
+          <p>
+            That addition would cost {money(budget.cost_paise)} more
+            {budget.remaining_paise != null &&
+              ` with ${money(budget.remaining_paise)} remaining`}
+            . Nothing was added.
+          </p>
+          {budget.alternatives?.length > 0 && (
+            <>
+              <p>Affordable picks that fit right now:</p>
+              <div className="groupAlternatives">
+                {budget.alternatives.map((option) => (
+                  <button
+                    key={option.dish_id}
+                    type="button"
+                    className="groupAdd"
+                    onClick={() =>
+                      edit(
+                        {
+                          id: option.dish_id,
+                          dish_id: option.dish_id,
+                          restaurant_id: option.restaurant_id,
+                        },
+                        1,
+                      )
+                    }
+                  >
+                    <Plus size={14} /> {option.name} · {money(option.cost_paise)}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+      )}
       {!data ? (
-        <div className="groupCard">
+        <div className="groupCard groupClosed">
           <h1>
-            {data === null
-              ? 'Invitation closed'
+            {closed
+              ? closedCopy.title
               : error
                 ? 'Couldn’t load invitation'
                 : 'Opening your invitation…'}
           </h1>
-          {data === null && (
-            <p>Ask the host for a new link to start another group order.</p>
-          )}
+          {closed ? (
+            <p>{closedCopy.body}</p>
+          ) : error ? (
+            <p>Check your connection and try Refresh.</p>
+          ) : null}
         </div>
       ) : (
         <>
@@ -106,16 +222,35 @@ export default function GroupOrder({ code }) {
                     maxLength={32}
                     autoComplete="off"
                     placeholder="Guest"
-                    value={displayName}
-                    onChange={(e) => setName(e.target.value)}
+                    value={nameInput}
+                    onChange={(e) => {
+                      setDraftName(e.target.value)
+                      setNameNotice('')
+                      setNameError('')
+                    }}
                   />
                 </label>
+                <button
+                  type="button"
+                  className="groupPrimary"
+                  disabled={savingName}
+                  aria-busy={savingName}
+                  onClick={saveName}
+                >
+                  {nameNotice && !savingName ? <Check size={15} /> : null}{' '}
+                  {savingName ? 'Saving…' : 'Save name'}
+                </button>
+                {(savingName || nameNotice) && (
+                  <span className="groupMeta" role="status">
+                    {savingName ? 'Saving name…' : nameNotice}
+                  </span>
+                )}
                 {restaurant && (
                   <label>
                     Restaurant
                     <select
                       value={restaurant.id}
-                      disabled={busy}
+                      aria-busy={pendingKey === 'browse'}
                       onChange={(e) => select(e.target.value)}
                     >
                       {data.restaurants.map((r) => (
@@ -166,9 +301,9 @@ export default function GroupOrder({ code }) {
                           </span>
                           <span>
                             {d.allergens.length
-                              ? 'Contains ' +
+                              ? 'Listed allergens: ' +
                                 d.allergens.join(', ').replaceAll('_', ' ')
-                              : 'No listed allergens'}
+                              : 'Allergen ingredients unknown (no tags listed)'}
                           </span>
                         </div>
                         <div>
@@ -178,16 +313,20 @@ export default function GroupOrder({ code }) {
                               dish={d}
                               count={count}
                               edit={edit}
-                              busy={busy}
+                              pending={pendingKey === 'dish:' + d.id}
                             />
                           ) : (
                             <button
                               className="groupAdd"
-                              disabled={busy}
+                              disabled={pendingKey === 'dish:' + d.id}
+                              aria-busy={pendingKey === 'dish:' + d.id}
                               aria-label={'Add ' + d.name}
                               onClick={() => edit(d, 1)}
                             >
-                              <Plus size={16} /> Add
+                              <Plus size={16} />{' '}
+                              {pendingKey === 'dish:' + d.id
+                                ? 'Adding…'
+                                : 'Add'}
                             </button>
                           )}
                         </div>
@@ -214,12 +353,39 @@ export default function GroupOrder({ code }) {
                   Refresh
                 </button>
               </div>
+              {data.host_changed && (
+                <div className="groupWarning" role="status">
+                  The host changed their cart or preferences. Ask the host to
+                  update the shared list before importing.
+                </div>
+              )}
+              {data.limit_paise != null && (
+                <div className="groupBudget" role="status">
+                  <span>
+                    {data.budget_paise != null
+                      ? 'Host’s budget ' + money(data.budget_paise)
+                      : 'Current limit ' + money(data.limit_paise)}
+                  </span>
+                  <span>Current total {money(data.total_paise)}</span>
+                  <span className={data.over_budget ? 'groupWarning' : undefined}>
+                    {data.over_budget
+                      ? 'Over by ' + money(data.total_paise - data.limit_paise)
+                      : money(data.limit_paise - data.total_paise) + ' remaining'}
+                  </span>
+                  <small>Includes delivery and tax</small>
+                </div>
+              )}
               <p role="status">
                 {mine.length
                   ? 'Your picks are saved. You can adjust them here.'
                   : 'You can edit only your own servings on this browser.'}
               </p>
-              <GroupCart data={data} edit={edit} busy={busy} />
+              <GroupCart
+                data={data}
+                edit={edit}
+                busy={busy}
+                pendingKey={pendingKey}
+              />
               <p>
                 Includes one delivery fee per restaurant. Your host checks
                 availability and prices again before confirming.

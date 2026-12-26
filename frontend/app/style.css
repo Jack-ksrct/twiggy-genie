@@ -374,6 +374,18 @@ input::placeholder {
   height: 43px;
   padding: 0;
 }
+.composer .mic {
+  background: #f3ece6;
+  color: var(--ink) !important;
+  border: 1px solid #e6d8cc;
+  width: 40px;
+  height: 40px;
+}
+.composer .mic.on {
+  background: var(--accent);
+  color: #fff !important;
+  border-color: var(--accent);
+}
 .composer button:disabled {
   background: #d49b82;
 }
@@ -475,6 +487,11 @@ input::placeholder {
 footer {
   border-top: 1px solid var(--line);
   padding: 22px 24px 24px;
+}
+footer .clearCart {
+  display: block;
+  margin: 12px auto 0;
+  text-align: center;
 }
 .primary:disabled {
   background: #f0ebe4;
@@ -732,6 +749,16 @@ article .bill,
   font-size: 13px;
   padding: 7px 9px;
 }
+@media (max-width: 380px) {
+  .composer {
+    gap: 7px;
+  }
+}
+@media (max-width: 410px) {
+  .composer {
+    padding-inline: 12px;
+  }
+}
 @media (max-width: 520px) {
   .quickRail button {
     font-size: 13px;
@@ -775,6 +802,12 @@ article .bill,
   margin-left: 12px;
   text-decoration: underline;
   color: var(--accent);
+}
+.orderMeta {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 3px;
 }
 .mobile {
   display: none;

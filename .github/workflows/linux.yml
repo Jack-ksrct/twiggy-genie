@@ -59,7 +59,7 @@ jobs:
           docker exec -e DATABASE_URL= -e TWIGGY_TEST_URL="${DATABASE_URL%/*}/twiggy_test" twiggy python -m unittest discover -s tests/python -t .
       - name: Exercise the gateway, Qwen, sessions and MCP
         run: |
-          docker exec twiggy node --test tests/node/security.test.mjs
+          docker exec twiggy node --test tests/node/security.test.mjs tests/node/layout.test.mjs tests/node/p2-chat.test.mjs
           docker exec twiggy node tests/node/web-smoke.mjs
           docker exec twiggy node tests/node/group-smoke.mjs
           docker exec -e TWIGGY_API=http://127.0.0.1:8080 twiggy node tests/node/mcp-smoke.mjs --discovery-only-if-closed

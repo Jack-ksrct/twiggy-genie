@@ -4,6 +4,9 @@ import {
   isTanglish,
   servingCount,
   selectionRequest,
+  clearCartRequest,
+  relativeOffer,
+  UNSUPPORTED_LANGUAGE,
 } from '../../language.mjs'
 import { preferences } from './preferences.mjs'
 import {
@@ -13,12 +16,35 @@ import {
   capLabel,
   spiceLabels,
   mealPreferences,
+  serviceHours,
+  catalogIssues,
   parse,
   matches,
   rank,
   line,
   money,
 } from '../../agent.mjs'
+
+// Carry dish keywords only for an explicit refinement of shown results, never
+// into a fresh broad search such as "something spicy under 200".
+export function carriedSubject(t, previousSubject) {
+  if (typeof previousSubject !== 'string' || previousSubject.length > 120)
+    return ''
+  if (
+    /\b(?:something|anything|other|different|new|show|find|suggest|recommend|order|add|get me|top rated|food|meals?|options)\b/.test(
+      t,
+    )
+  )
+    return ''
+  const refinement =
+    /\b(?:more|less|cheaper|faster|quick(?:er)?|spicier|milder|same|those|these|them|it|that|still)\b/.test(
+      t,
+    ) ||
+    /^(?:(?:extra|very|super)\s+)?(?:spicy|mild|cheap|fast|quick|within\s+\d+|under\s+\d+|upto\s+\d+)$/.test(
+      t,
+    )
+  return refinement ? foodTerms(previousSubject).join(' ') : ''
+}
 
 export async function invoke(client, name, args = {}) {
   const r = await client.callTool({ name, arguments: args })
@@ -149,6 +175,8 @@ export async function runTurn(
   emit = () => {},
   version,
   previousSubject,
+  lastPicks = [],
+  shownRestaurants = [],
 ) {
   if (typeof text !== 'string' || !text.trim() || text.length > 500)
     throw Error('Invalid request')
@@ -164,6 +192,125 @@ export async function runTurn(
       trace,
     }
   const t = normalized
+  if (t === UNSUPPORTED_LANGUAGE)
+    return {
+      kind: 'clarify',
+      message:
+        'I couldn’t interpret that language reliably. Please try English, Hinglish or Tanglish, or name a dish.',
+      trace,
+    }
+  // Fast-path simple commands instead of waiting on the local model.
+  if (
+    /^(?:no thanks|no thank you|thanks|thank you|thanks a lot|thank you so much|nandri|dhanyavaad|shukriya)$/.test(
+      t,
+    )
+  )
+    return {
+      kind: 'clarify',
+      message: 'Happy to help! Tell me what you’d like to eat next.',
+      trace,
+    }
+  if (/^(?:help|what can you do|how does this work)$/.test(t))
+    return {
+      kind: 'clarify',
+      message:
+        'Tell me a dish, cuisine, spice level, budget or delivery time. I’ll show you current menus, check your diet and allergens, and let you review the full bill before ordering.',
+      trace,
+    }
+  if (/^(?:how spicy(?: is it)?|spice level|what does spice mean)$/.test(t))
+    return {
+      kind: 'clarify',
+      message:
+        'Dishes show a spice level from 1 to 5. “Mild” means 1–2, “spicy” means 4–5, and “extra spicy” means 5. Allergen and ingredient details are listed under each dish.',
+      trace,
+    }
+  if (
+    /^(?:undo|clear|reset|remove) (?:my |the )?(?:last |temporary |chat )?(?:dietary |allergen |food |search )?(?:filters?|restrictions?|limits?)$/.test(
+      t,
+    )
+  ) {
+    const me = await rest('/api/me', 'GET', undefined, auth)
+    const updated = await rest(
+      '/api/limits/clear',
+      'POST',
+      { version: me.cart.version },
+      auth,
+    )
+    return {
+      kind: 'edit',
+      message:
+        'Cleared all temporary chat filters. Your saved diet, allergens, cart and preferences stay in place.',
+      cart: updated,
+      limits: updated.limits,
+      trace,
+    }
+  }
+  if (clearCartRequest(t)) {
+    const me = await rest('/api/me', 'GET', undefined, auth)
+    const basket = me.basket ?? me.cart
+    if (!basket.items.length)
+      return {
+        kind: 'clarify',
+        message: 'Your cart is already empty. What would you like to eat?',
+        trace,
+      }
+    const updated = await rest(
+      '/api/cart',
+      'PUT',
+      { version: me.cart.version, grouped: true, items: [] },
+      auth,
+    )
+    return {
+      kind: 'edit',
+      message: 'Cleared your cart. What would you like to eat?',
+      cart: updated,
+      limits: updated.limits,
+      trace,
+    }
+  }
+  const budgetChange = t.match(
+    /^(?:change|set|update) (?:my )?(?:max(?:imum)? )?budget (?:to|of|is|as) (?:₹|rs\.?|inr\s*)?(-?\d[\d,]*)\s*(?:rupees?|rs\.?|inr)?$/,
+  )
+  if (budgetChange) {
+    const amount = Number(budgetChange[1].replaceAll(',', ''))
+    if (!Number.isSafeInteger(amount) || amount <= 0 || amount > 100000)
+      return {
+        kind: 'clarify',
+        message:
+          amount <= 0
+            ? 'A budget cannot be negative or zero. Please choose a positive amount up to ₹1,00,000.'
+            : 'Please choose a budget up to ₹1,00,000.',
+        trace,
+      }
+    const me = await rest('/api/me', 'GET', undefined, auth)
+    const updated = await rest(
+      '/api/profile',
+      'PUT',
+      {
+        version: me.cart.version,
+        profile: { ...me.profile, budget: amount },
+        remove: [],
+      },
+      auth,
+    )
+    if (updated.incompatible)
+      return {
+        kind: 'clarify',
+        message:
+          'I can’t apply that budget with the items currently in your cart. Remove the incompatible dishes first.',
+        trace,
+      }
+    return {
+      kind: 'edit',
+      message:
+        'Saved your maximum budget as ' +
+        money(amount * 100) +
+        '. I’ll use it for new suggestions and checkout.',
+      cart: updated,
+      limits: updated.limits,
+      trace,
+    }
+  }
   const tanglish = isTanglish(text)
   if (
     selectionRequest(t) ||
@@ -197,7 +344,10 @@ export async function runTurn(
   )
     return {
       kind: 'clarify',
-      message: 'What positive budget or delivery time should I use?',
+      message:
+        requested.cap != null && requested.cap <= 0
+          ? 'A budget cannot be negative or zero. Please choose a positive amount, such as ₹300.'
+          : 'Please choose a positive delivery time in minutes.',
       trace,
     }
   const me = await rest('/api/me', 'GET', undefined, auth)
@@ -216,6 +366,35 @@ export async function runTurn(
     emit({ progress: name, count: trace.length })
     return invoke(client, name, args)
   }
+  // Kitchen hours are a live lookup, not a dish query or a model call.
+  if (
+    /\b(?:hours?|open(?:ing)?|clos(?:e|ing)|what time)\b/.test(t) &&
+    !/\b(?:dish|food|meal|biryani|dosa|order|add|cheap|spicy)\b/.test(t)
+  ) {
+    const { restaurants, upcoming } = await call('search_restaurants', {
+      include_upcoming: true,
+    })
+    const open = restaurants
+      .filter((r) => r.city === me.profile.city)
+      .sort((a, b) => b.rating - a.rating)
+    if (!open.length)
+      return {
+        kind: 'unavailable',
+        message: upcoming
+          ? `Kitchens in ${me.profile.city} are closed right now. The first ones open at ${new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' }).format(new Date(upcoming.opens_at))} IST.`
+          : `No kitchens are available in ${me.profile.city} right now.`,
+        trace,
+      }
+    const lines = open
+      .slice(0, 5)
+      .map((r) => r.name + ': ' + r.open_hours + ' IST')
+      .join('; ')
+    return {
+      kind: 'hours',
+      message: `Kitchen hours in ${me.profile.city} (IST): ${lines}.`,
+      trace,
+    }
+  }
   let plan, subject
   const done = (kind, message, extra = {}) => ({
     kind,
@@ -226,6 +405,90 @@ export async function runTurn(
     ...extra,
   })
   try {
+    // Relative choices resolve only against the last displayed eligible
+    // results, never a fresh guess from the whole catalogue.
+    const relative = relativeOffer(t)
+    if (relative) {
+      const rated = relative.mode === 'highestRated'
+      const q = servingCount(relative.quantityWord)
+      const shown = Array.isArray(lastPicks) ? lastPicks.slice(0, 8) : []
+      if (!shown.length || !q || q > 99)
+        return done(
+          'clarify',
+          'I don’t have an available, eligible dish from your last results to add. Show me options first, then tell me which one to add.',
+          { followUp: 'Show me top rated dishes' },
+        )
+      const { restaurants } = await call('search_restaurants', {})
+      const active = restaurants.filter((r) =>
+        shown.some((p) => p.restaurant_id === r.id),
+      )
+      const rows = []
+      for (let i = 0; i < active.length; i += 4) {
+        const batch = await Promise.all(
+          active.slice(i, i + 4).map(async (r) => {
+            const { dishes } = await call('get_menu', { restaurant_id: r.id })
+            return dishes.map((d) => ({ ...d, r }))
+          }),
+        )
+        rows.push(...batch.flat())
+      }
+      const saved = mealPreferences(me.profile, me.limits)
+      const maximum =
+        me.profile.budget == null
+          ? Infinity
+          : me.profile.budget * 100 - Number(me.profile.exclusive)
+      const issues = catalogIssues(rows)
+      const eligible = shown
+        .map((p) =>
+          rows.find((d) => d.id === p.id && d.restaurant_id === p.restaurant_id),
+        )
+        .filter(
+          (d) =>
+            d &&
+            !issues.has(d.id) &&
+            matches(d, { ...saved, spice: undefined }) &&
+            serviceHours(d.r.open_hours, new Date())?.open !== false &&
+            d.price * q * 105 + 2000 <=
+              Math.min(maximum, me.limits.cap ?? Infinity),
+        )
+      if (!eligible.length)
+        return done(
+          'clarify',
+          rated
+            ? 'The highest rated dish from your last results isn’t available with your current diet, allergens or budget. Show me fresh options first.'
+            : 'The cheapest dish from your last results isn’t available with your current diet, allergens or budget. Show me fresh options first.',
+          { followUp: 'Show me top rated dishes' },
+        )
+      const score = (d) => (rated ? d.rating : d.price)
+      const bestScore = rated
+        ? Math.max(...eligible.map(score))
+        : Math.min(...eligible.map(score))
+      const tied = eligible.filter((d) => score(d) === bestScore)
+      if (tied.length > 1)
+        return done(
+          'clarify',
+          rated
+            ? 'Several dishes from your last results tie as the highest rated. Which one should I add?'
+            : 'Several dishes from your last results tie as the cheapest. Which one should I add?',
+          {
+            picks: tied.map((d) => ({
+              ...d,
+              servings: q,
+              total_paise: d.price * q * 105 + 2000,
+            })),
+          },
+        )
+      const best = tied[0]
+      const cartLine = await call('add_to_cart', {
+        ...line(best, q),
+        grouped: true,
+        version: me.cart.version,
+      })
+      return done('added', '', {
+        cart: cartLine,
+        added: { id: best.id, quantity: q },
+      })
+    }
     if (/^make it (one|two|three|\d+)$/.test(t)) {
       const cart = await call('view_cart', { grouped: true })
       if (cart.items.length !== 1)
@@ -256,7 +519,7 @@ export async function runTurn(
         'What dish, cuisine or spice level would you like?',
       )
     if (!memory.requested) {
-      emit({ progress: 'Qwen · understanding your request' })
+      emit({ progress: 'Genie is understanding your request' })
       try {
         plan = await interpret(t)
       } catch {
@@ -308,12 +571,14 @@ export async function runTurn(
         'That conflicts with your selected diet. Would you like to edit your meal preferences?',
         { followUp: 'Edit preferences' },
       )
+    const { floor, ...limitUpdate } = f
     const limits = await rest(
       '/api/limits',
       'PUT',
-      { ...f, version: me.cart.version },
+      { ...limitUpdate, version: me.cart.version },
       auth,
     )
+    if (floor != null) limits.floor = floor
     const searchVersion = me.cart.version + 1
     const allergies = new Set([...me.profile.allergens, ...limits.avoid])
     const wanted = foodQuery(memory.query)
@@ -332,10 +597,13 @@ export async function runTurn(
         { limits },
       )
     const explicit = wanted.match(
-      /(?:^|\b(?:order|get(?: me)?|add|want|give me|show me|suggest|for)\s+)(one|two|three|\d+)\b(?!\s*(?:rupees|rs|inr|minutes?|mins?))/,
+      /(?:^|\b(?:order|get(?: me)?|add|want|give me|show me|suggest|for)\s+)(one|two|three|four|five|six|seven|eight|nine|ten|\d+)\b(?!\s*(?:rupees|rs|inr|minutes?|mins?))/,
     )
-    const amount = explicit?.[1] || 'one'
-    const q = servingCount(amount)
+    const servingGroup = t.match(
+      /\bfor (one|two|three|four|five|six|seven|eight|nine|ten|\d+) (?:people|persons|servings?|portions?)\b/,
+    )
+    const amountWord = servingGroup?.[1] || explicit?.[1] || 'one'
+    const q = servingCount(amountWord)
     if (!q || q > 99)
       return done(
         'clarify',
@@ -364,10 +632,13 @@ export async function runTurn(
         : me.profile.budget * 100 - Number(me.profile.exclusive)
     const cap = Math.min(limits.cap ?? Infinity, maximum)
     const heat = spiceLabels[limits.spice]?.toLowerCase()
+    const etaLimit = limits.eta || me.profile.max_eta
+    const rangeFloor = limits.floor ?? floor
     const constraints = [
       heat,
+      rangeFloor != null && 'at least ' + money(rangeFloor),
       Number.isFinite(cap) && capLabel(cap),
-      limits.eta && 'within ' + limits.eta + ' min',
+      etaLimit && 'within ' + etaLimit + ' min',
       effective !== 'all' && effective,
       allergies.size > 0 && 'your exclusions',
     ]
@@ -383,6 +654,8 @@ export async function runTurn(
     const city = me.profile.city
     const minimum = availability?.minimum_total_paise
     const dessert = /\bdesserts?\b/.test(t)
+    const tooSlowForBudget =
+      etaLimit && availability?.fastest_in_budget > etaLimit && !named
     if (minimum != null && minimum > cap && !named) {
       const requested = dessert
         ? 'a dessert'
@@ -405,22 +678,28 @@ export async function runTurn(
         q > 1
           ? 'Bills above ₹2,000 also need a second confirmation. Would you like to see options for one serving?'
           : 'Would you like to review your budget or try another time?'
+      const timeNote =
+        tooSlowForBudget
+          ? ` The fastest dish in that budget takes about ${availability.fastest_in_budget} minutes, so it also misses your ${etaLimit}-minute delivery limit.`
+          : etaLimit && availability?.cheapest_on_time_paise != null && availability.cheapest_on_time_paise > cap
+            ? ` The lowest total within ${etaLimit} minutes is ${money(availability.cheapest_on_time_paise)}, so the budget and delivery time both block a match.`
+            : ''
       return conflict(
         'PRICE_FLOOR',
-        `I can’t find ${requested} in ${city} ${boundary}. The lowest total for ${q} ${q === 1 ? 'serving' : 'servings'} of any eligible dish is ${money(minimum)}, including delivery and tax. ${question}`,
+        `I can’t find ${requested} in ${city} ${boundary}. The lowest total for ${q} ${q === 1 ? 'serving' : 'servings'} of any eligible dish is ${money(minimum)}, including delivery and tax.${timeNote} ${question}`,
         { followUp },
       )
     }
     if (
-      limits.eta &&
-      availability?.fastest_in_budget > limits.eta &&
+      etaLimit &&
+      availability?.fastest_in_budget > etaLimit &&
       availability.cheapest_on_time_paise > cap &&
       !named
     ) {
       const food = heat ? heat + ' meal' : 'meal'
       return conflict(
         'TIME_AND_PRICE',
-        `The fastest ${food} in budget takes about ${availability.fastest_in_budget} minutes. The lowest total within ${limits.eta} minutes is ${money(availability.cheapest_on_time_paise)}. Would you prefer a longer wait or a higher budget?`,
+        `The fastest ${food} within ${capLabel(cap)} takes about ${availability.fastest_in_budget} minutes, and the lowest total within ${etaLimit} minutes is ${money(availability.cheapest_on_time_paise)}. Both the budget and delivery time block a match. Would you prefer a longer wait or a higher budget?`,
         {
           followUp: `Show meals within ${availability.fastest_in_budget} minutes`,
         },
@@ -434,7 +713,7 @@ export async function runTurn(
         minute: '2-digit',
       }).format(new Date(upcoming.opens_at)) + ' IST'
     const closed = `Kitchens in ${city} are closed right now. The first ones open at ${opening}.`
-    if (upcoming && (limits.eta || me.profile.max_eta))
+    if (upcoming && etaLimit)
       return done(
         'unavailable',
         closed + ' Check delivery times once they open.',
@@ -480,27 +759,43 @@ export async function runTurn(
     let query = foodQuery(request.replace(/\bfrom [^,]+/, ''))
       .replace(/\b(biryani|dosa|roll|paratha|idli|thali)s\b/g, '$1')
       .replace(/dessert\b/g, 'desserts')
-    // A refinement may carry dish keywords only. Never inherit an action,
-    // price, approval, allergy or quantity from an earlier message.
+    const carry = carriedSubject(t, previousSubject)
     if (
+      carry &&
       !memory.requested &&
       !foodTerms(query).length &&
       (f.spice || f.eta || f.cap || /\b(?:fast|cheap|quick)\b/.test(t)) &&
       !/\b(?:order|add|get me|other|another|different|top rated|food|meals?|options|suggest|recommend)\b/.test(
         t,
-      ) &&
-      typeof previousSubject === 'string' &&
-      previousSubject.length <= 120
+      )
     )
-      query += ' ' + foodTerms(previousSubject).join(' ')
+      query += ' ' + carry
     subject = foodTerms(query).join(' ').slice(0, 120)
-    const required =
-      query.match(
-        /\b(?:biryani|chicken|prawn|paneer|mutton|roll|dosa|rice|salad|noodles|brownie|paratha|idli|vada|thali|manchurian|bhaji|egg|fish|crab|medu|sambar|masala|pepper|butter|tikka|fried|lemon|jeera|kadai|curry|pao|kung|dum|mysore|schezwan|hakka|chettinad|grilled|rasmalai|chikki|chole|jamun)\b/g,
-      ) || []
-    const exact = (d) =>
-      required.every((w) => d.name.toLowerCase().split(/\W+/).includes(w))
-    let ranked = rank(rows, query, limits).filter(exact)
+    const dishWord =
+      /\b(?:biryani|chicken|prawn|paneer|mutton|roll|dosa|rice|salad|noodles|brownie|paratha|idli|vada|thali|manchurian|bhaji|egg|fish|crab|medu|sambar|masala|pepper|butter|tikka|fried|lemon|jeera|kadai|curry|pao|kung|dum|mysore|schezwan|hakka|chettinad|grilled|rasmalai|chikki|chole|jamun)\b/g
+    const required = query.match(dishWord) || []
+    // Multiple dishes in one request stay separate: each requested dish is
+    // matched on its own terms and kept distinct in the results.
+    const groups = query
+      .split(/\s*(?:,|\band\b)\s*/)
+      .map((part) => [...new Set(part.match(dishWord) || [])])
+      .filter((words) => words.length)
+    const multi = groups.length > 1
+    const exact = (d) => {
+      const words = d.name.toLowerCase().split(/\W+/)
+      return multi
+        ? groups.some((g) => g.every((w) => words.includes(w)))
+        : required.every((w) => words.includes(w))
+    }
+    let ranked = rank(rows, query, limits, multi ? groups : null).filter(exact)
+    // "Other restaurants" excludes previously shown kitchens when alternatives
+    // exist, not just the restaurants already in the cart.
+    if (otherOnly && shownRestaurants.length) {
+      const fresh = ranked.filter(
+        (d) => !shownRestaurants.includes(d.r.id),
+      )
+      if (fresh.length) ranked = fresh
+    }
     if (
       !ranked.length &&
       required.length &&
@@ -514,7 +809,7 @@ export async function runTurn(
         required.every((w) => modelTerms.includes(w)) &&
         modelTerms.every((w) => t.includes(w))
       ) {
-        ranked = rank(rows, plan.query, limits).filter(exact)
+        ranked = rank(rows, plan.query, limits, multi ? groups : null).filter(exact)
       }
     }
     const keywords = (plan?.query ?? '')
@@ -525,14 +820,18 @@ export async function runTurn(
       keywords.filter((w) => d.name.toLowerCase().includes(w)).length
     if (!/\b(?:cheap(?:est)?|fast(?:est)?|quick|top|rated|budget)\b/.test(t))
       ranked.sort((a, b) => relevance(b) - relevance(a))
+    const suggestionOnly =
+      !!servingGroup && !/^(?:add|order|place|book)\b/.test(t)
     const draft =
-      /^(order|get me|add)\b/.test(t) || /\bfor (two|three|\d+)\b/.test(wanted)
+      !suggestionOnly &&
+      (/^(order|get me|add)\b/.test(t) ||
+        /\bfor (two|three|\d+)\b/.test(wanted))
     // Only promote familiar meals while browsing. Never let history choose
     // what an explicit add command puts in a cart or change a requested sort.
     const promote =
       (!draft || memory.requested) &&
       !/\b(?:cheap(?:est)?|fast(?:est)?|quick|top|rated|budget|best)\b/.test(t)
-    const picks = memory
+    let selected = memory
       .rank(ranked, promote)
       .filter((d) => d.price * q * 105 + 2000 <= cap)
       .filter(
@@ -541,6 +840,25 @@ export async function runTurn(
             (x) => x.name === d.name && x.restaurant_id === d.restaurant_id,
           ) === i,
       )
+    if (multi && groups.length > 1) {
+      // Keep each requested dish in the suggestions instead of letting one
+      // highly rated dish fill every slot.
+      const words = (d) => d.name.toLowerCase().split(/\W+/)
+      const firstPerDish = groups
+        .map((group) =>
+          selected.find((d) => group.every((w) => words(d).includes(w))),
+        )
+        .filter(Boolean)
+      selected = [
+        ...new Map(
+          [...firstPerDish, ...selected].map((d) => [
+            d.restaurant_id + '/' + d.id,
+            d,
+          ]),
+        ).values(),
+      ]
+    }
+    const picks = selected
       .slice(0, upcoming ? 3 : 4)
       .map((d) => ({
         ...d,
@@ -591,8 +909,16 @@ export async function runTurn(
           ? `Would you like one of these alternatives? Prices include delivery and tax for ${q} ${q === 1 ? 'serving' : 'servings'}.`
           : 'Would you like to try a different dish?'
         const reason = ranked.length
-          ? `${q} servings of ${label} would exceed ${money(cap)} including delivery and tax.`
-          : `I couldn’t find ${label} in ${city}${constraints ? ' with these filters (' + constraints + ')' : ''}.`
+          ? `${q} servings of ${label} would exceed ${money(cap)} including delivery and tax` +
+            (etaLimit && availability?.fastest_in_budget > etaLimit
+              ? `, and those options also take longer than ${etaLimit} minutes.`
+              : etaLimit && availability?.cheapest_on_time_paise > cap
+                ? `, and the lowest total within ${etaLimit} minutes is ${money(availability.cheapest_on_time_paise)}.`
+                : '.')
+          : `I couldn’t find ${label} in ${city}${constraints ? ' with these filters (' + constraints + ')' : ''}.` +
+            (etaLimit && Number.isFinite(cap)
+              ? ` Budget (${capLabel(cap)}) and delivery time (${etaLimit} minutes) are both checked, including tax and delivery.`
+              : '')
         if (upcoming)
           return done('upcoming', closed + ' ' + reason + ' ' + question, {
             limits,
@@ -635,15 +961,31 @@ export async function runTurn(
             matches(d, { ...limits, spice: undefined }) &&
             d.price * 105 * q + 2000 <= cap,
         )
+      const blockers = [
+        Number.isFinite(cap) &&
+          'the budget of ' + capLabel(cap) + ' (including tax and delivery)',
+        etaLimit && 'delivery within ' + etaLimit + ' minutes',
+        heat && 'the ' + heat + ' spice level',
+      ].filter(Boolean)
       return done(
         'unavailable',
         (upcoming ? closed + ' ' : '') +
           (otherHeat
             ? `Nothing fits at the ${heat} spice level. Would you like to try a different spice level?`
-            : `No options in ${city} match ${constraints || 'this request'}. Would you like to adjust the filters?`),
+            : `No options in ${city} match ${constraints || 'this request'}.` +
+              (blockers.length
+                ? ' ' + blockers.join(' and ') + ' block a match.'
+                : '') +
+              ' Would you like to adjust the filters?'),
         { limits, followUp: retryHeat },
       )
     }
+    if (suggestionOnly)
+      return done(
+        'suggest',
+        `Here are some ideas for ${q} ${q === 1 ? 'person' : 'people'}. Prices include tax and delivery for ${q} ${q === 1 ? 'serving' : 'servings'}. Nothing was added to your cart.`,
+        { picks, limits },
+      )
     if (memory.requested || (!draft && picks.some((d) => d.recentOrders)))
       return done(
         'suggest',

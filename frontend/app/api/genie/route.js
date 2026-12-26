@@ -67,7 +67,8 @@ export async function POST(request) {
   const { name, args = {} } = body
   if (name === 'guest')
     return Response.json({ error: 'SIGN_IN_REQUIRED' }, { status: 401 })
-  const invited = name === 'groupBrowse' || name === 'groupEdit'
+  const invited =
+    name === 'groupBrowse' || name === 'groupEdit' || name === 'groupName'
   const token = !invited && request.cookies.get(cookie)?.value
   const tag = !invited && request.headers.get('x-twiggy-session')
   const opening = name === 'session' && !tag
@@ -93,12 +94,67 @@ export async function POST(request) {
         return Response.json({ error: 'GROUP_CHANGED' }, { status: 409 })
       const participant = known ? prior : randomBytes(24).toString('base64url')
       const path =
-        name === 'groupBrowse' ? '/api/group/browse' : '/api/group/edit'
-      const result = await rest(path, 'POST', { ...args, participant }, '')
-      const response = NextResponse.json(result, {
-        headers: { 'Cache-Control': 'private, no-store' },
+        name === 'groupBrowse'
+          ? '/api/group/browse'
+          : name === 'groupName'
+            ? '/api/group/name'
+            : '/api/group/edit'
+      try {
+        const result = await rest(path, 'POST', { ...args, participant }, '')
+        const response = NextResponse.json(result, {
+          headers: { 'Cache-Control': 'private, no-store' },
+        })
+        if (!known) response.cookies.set(guestCookie, participant, options)
+        return response
+      } catch (error) {
+        let details = {}
+        try {
+          const parsed = JSON.parse(error.message)
+          details =
+            parsed && typeof parsed === 'object'
+              ? parsed
+              : { error: String(parsed ?? '') }
+        } catch {}
+        const code = String(details.error || '').match(
+          /GROUP_IMPORTED|GROUP_CLOSED|GROUP_NOT_FOUND|GROUP_CHANGED|GROUP_EMPTY|GROUP_FULL|HOST_CHANGED|CITY_MISMATCH|INVALID_LINE|INVALID_NAME|BUDGET_EXCEEDED|QUANTITY_LIMIT|RESTRICTED|UNAVAILABLE|ETA_EXCEEDED/,
+        )?.[0]
+        const response = NextResponse.json(
+          code
+            ? { error: code, ...details }
+            : { error: 'Request failed. Check your details and try again.' },
+          { status: error.status || 400 },
+        )
+        if (!known) response.cookies.set(guestCookie, participant, options)
+        return response
+      }
+    }
+    if (name === 'resetPassword') {
+      const { email, code, password } = args
+      if (
+        typeof email !== 'string' ||
+        typeof code !== 'string' ||
+        typeof password !== 'string' ||
+        email.length > 254 ||
+        code.length > 64 ||
+        password.length > 256
+      )
+        return Response.json({ error: 'Invalid request' }, { status: 400 })
+      const data = await rest(
+        '/api/password/reset',
+        'POST',
+        { email, code, password },
+        '',
+      )
+      const me = await account(data.token)
+      if (token) await rest('/api/logout', 'POST', {}, auth)
+      const response = NextResponse.json({
+        ...me,
+        recoveryCode: data.recoveryCode,
       })
-      if (!known) response.cookies.set(guestCookie, participant, options)
+      response.cookies.set(cookie, data.token, {
+        ...options,
+        maxAge: Math.min(options.maxAge, me.sessionSeconds),
+      })
       return response
     }
     if (name === 'signup' || name === 'login') {
@@ -116,7 +172,9 @@ export async function POST(request) {
       )
       const me = await account(data.token)
       if (token && !keepGuestChats) await rest('/api/logout', 'POST', {}, auth)
-      const response = NextResponse.json(me)
+      const response = NextResponse.json(
+        data.recoveryCode ? { ...me, recoveryCode: data.recoveryCode } : me,
+      )
       response.cookies.set(cookie, data.token, {
         ...options,
         maxAge: Math.min(options.maxAge, me.sessionSeconds),
@@ -203,6 +261,31 @@ export async function POST(request) {
                 send,
                 args.version,
                 args.subject,
+                Array.isArray(args.lastPicks)
+                  ? args.lastPicks
+                      .slice(0, 8)
+                      .filter(
+                        (p) =>
+                          p &&
+                          typeof p.id === 'string' &&
+                          p.id.length <= 40 &&
+                          typeof p.restaurant_id === 'string' &&
+                          p.restaurant_id.length <= 40,
+                      )
+                      .map((p) => ({
+                        id: p.id,
+                        restaurant_id: p.restaurant_id,
+                      }))
+                  : [],
+                Array.isArray(args.shownRestaurants)
+                  ? args.shownRestaurants
+                      .slice(0, 12)
+                      .filter(
+                        (id) =>
+                          typeof id === 'string' &&
+                          /^[A-Za-z0-9_-]{1,40}$/.test(id),
+                      )
+                  : [],
               )
               for (const chunk of result.message.match(/.{1,28}(?:\s|$)/gu) ||
                 []) {
@@ -277,22 +360,44 @@ export async function POST(request) {
       return Response.json({ error: 'SIGN_IN_REQUIRED' }, { status: 401 })
     }
     if (error.status === 401) {
-      const signingIn = name === 'login'
+      const signingIn = name === 'login' || name === 'resetPassword'
       const response = NextResponse.json(
         {
-          error: signingIn
-            ? 'Invalid email or password'
-            : 'Invalid or expired token',
+          error:
+            name === 'resetPassword'
+              ? 'Invalid email or recovery code'
+              : signingIn
+                ? 'Invalid email or password'
+                : 'Invalid or expired token',
         },
         { status: 401 },
       )
       if (!signingIn) clearCookie(response)
       return response
     }
+    if (error.status === 422 && name === 'resetPassword')
+      return Response.json(
+        { error: 'Password requirements not met' },
+        { status: 422 },
+      )
     if (error.status === 429)
       return Response.json(
         { error: 'Please wait a minute before trying again.' },
         { status: 429, headers: { 'Retry-After': '60' } },
+      )
+    if (
+      !error.status &&
+      (error.name === 'TimeoutError' ||
+        /fetch failed|ECONNREFUSED|ECONNRESET|ENOTFOUND|network|socket/i.test(
+          error.message,
+        ))
+    )
+      return Response.json(
+        {
+          error:
+            'You appear to be offline. Check your connection and try again.',
+        },
+        { status: 503 },
       )
     const message = error.message.replaceAll('"', '')
     if (message === 'GUEST_SESSION_CHANGED')
@@ -301,7 +406,7 @@ export async function POST(request) {
         { status: 409 },
       )
     const safe = message.match(
-      /GROUP_NOT_FOUND|GROUP_CHANGED|GROUP_EMPTY|GROUP_FULL|HOST_CHANGED|CITY_MISMATCH|INVALID_LINE|ADDRESS_REQUIRED|CHAT_NOT_FOUND|SIGN_IN_REQUIRED|Invalid email or password|Account already exists|Invalid or expired token|BUDGET_EXCEEDED|PREVIEW_REQUIRED|BILL_CHANGED|UNAVAILABLE|RESTRICTED|TOO_LATE_TO_CANCEL|ETA_EXCEEDED|APPROVAL_REQUIRED|STALE_CART|SWITCH_REQUIRED|QUANTITY_LIMIT|ONE_RESTAURANT_ONLY/i,
+      /GROUP_IMPORTED|GROUP_CLOSED|GROUP_NOT_FOUND|GROUP_CHANGED|GROUP_EMPTY|GROUP_FULL|HOST_CHANGED|CITY_MISMATCH|INVALID_LINE|INVALID_NAME|ADDRESS_REQUIRED|CHAT_NOT_FOUND|SIGN_IN_REQUIRED|Invalid email or password|Invalid email or recovery code|Password requirements not met|Account already exists|Invalid or expired token|BUDGET_EXCEEDED|PREVIEW_REQUIRED|BILL_CHANGED|UNAVAILABLE|RESTRICTED|TOO_LATE_TO_CANCEL|ETA_EXCEEDED|APPROVAL_REQUIRED|STALE_CART|SWITCH_REQUIRED|QUANTITY_LIMIT|ONE_RESTAURANT_ONLY|Delivery address is required|Supply both lat and lng|Coordinates outside the delivery city|Unknown allergen/i,
     )
     return Response.json(
       {

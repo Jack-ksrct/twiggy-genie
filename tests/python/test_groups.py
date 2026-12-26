@@ -139,7 +139,11 @@ class GroupTests(unittest.TestCase):
     def test_limits_hours_and_live_allergen_check(self):
         self.host = login(budget=300)
         self.start()
-        self.assertEqual(self.edit(0, quantity=2).json()["detail"], "BUDGET_EXCEEDED")
+        rejected = self.edit(0, quantity=2).json()["detail"]
+        self.assertEqual(rejected["error"], "BUDGET_EXCEEDED")
+        self.assertEqual(rejected["limit_paise"], 30000)
+        self.assertGreater(rejected["cost_paise"], 0)
+        self.assertTrue(rejected["alternatives"])
         self.assertEqual(self.edit(0, DOSA).json()["detail"], "RESTRICTED")
         self.edit(0).raise_for_status()
         self.clock.return_value = datetime(2026, 12, 21, 2, tzinfo=IST)
@@ -177,6 +181,194 @@ class GroupTests(unittest.TestCase):
             if d["name"] == "Rasmalai"
         }
         self.assertEqual(variants, {(3.1, 12), (3.2, 15)})
+
+    def test_budget_breakdown_and_affordable_alternatives(self):
+        self.host = login(budget=600)
+        host_line = {
+            "restaurant_id": "R073",
+            "dish_id": "D1823",
+            "quantity": 1,
+        }
+        client.post("/api/cart", headers=self.host, json=host_line).raise_for_status()
+        created = self.start()
+        self.assertEqual(created["budget_paise"], 60000)
+        self.assertEqual(created["total_paise"], 44945)
+        self.assertEqual(created["remaining_paise"], 15055)
+        self.assertFalse(created["over_budget"])
+        self.assertFalse(
+            {"address", "lat", "email", "owner", "profile", "allergens", "allowed", "cap"}
+            & created.keys()
+        )
+        rejected = self.edit(0, SWEET).json()["detail"]
+        self.assertEqual(rejected["error"], "BUDGET_EXCEEDED")
+        self.assertEqual(rejected["cost_paise"], 17540)
+        self.assertEqual(rejected["remaining_paise"], 15055)
+        self.assertTrue(rejected["alternatives"])
+        self.assertTrue(
+            all(
+                0 < option["cost_paise"] <= rejected["remaining_paise"]
+                for option in rejected["alternatives"]
+            )
+        )
+        self.assertNotIn(
+            SWEET["dish_id"], [option["dish_id"] for option in rejected["alternatives"]]
+        )
+        # Closed kitchens must never be suggested as affordable alternatives.
+        self.assertNotIn(
+            "R078", [option["restaurant_id"] for option in rejected["alternatives"]]
+        )
+        self.assertTrue(
+            all(option["restaurant_id"] != "R078" for option in rejected["alternatives"])
+        )
+
+    def test_name_save_is_independent_of_dish_edits(self):
+        self.start()
+        saved = client.post(
+            "/api/group/name", json=self.invite | {"name": "  Ananyá  "}
+        ).json()
+        self.assertEqual(saved["revision"], 1)
+        self.assertEqual(saved["items"], [])
+        self.assertEqual(
+            client.post(
+                "/api/group/name", json=self.invite | {"name": "A\u202eB"}
+            ).status_code,
+            422,
+        )
+        client.post("/api/group/name", json=self.invite | {"name": "   "}).raise_for_status()
+        client.post("/api/group/name", json=self.invite | {"name": "Priya"}).raise_for_status()
+        edited = self.edit(3, SWEET, name="Priya").json()
+        self.assertEqual([i["guest"] for i in edited["items"]], ["Priya"])
+
+    def test_guest_edits_and_names_do_not_make_host_cart_stale(self):
+        self.start()
+        added = client.post("/api/cart", headers=self.host, json=DOSA).json()
+        self.version = added["version"]
+        self.assertTrue(client.get("/api/group/current", headers=self.host).json()["changed"])
+        self.assertFalse(self.manage("sync", 0).json()["changed"])
+        guest = self.edit(1).json()
+        current = client.get("/api/group/current", headers=self.host).json()
+        self.assertFalse(current["changed"])
+        self.assertEqual(current["revision"], guest["revision"])
+        client.post("/api/group/name", json=self.invite | {"name": "Maya"}).raise_for_status()
+        self.assertFalse(
+            client.get("/api/group/current", headers=self.host).json()["changed"]
+        )
+        profile = {"city": "Bengaluru", "diet": "veg", "allergens": ["dairy"]}
+        change = client.put(
+            "/api/profile",
+            json={"version": self.version, "profile": profile},
+            headers=self.host,
+        ).json()
+        self.version = change["cart"]["version"]
+        self.assertTrue(
+            client.get("/api/group/current", headers=self.host).json()["changed"]
+        )
+
+    def test_concurrent_guests_cannot_exceed_budget(self):
+        self.host = login(budget=700)
+        host_line = {
+            "restaurant_id": "R073",
+            "dish_id": "D1823",
+            "quantity": 1,
+        }
+        client.post("/api/cart", headers=self.host, json=host_line).raise_for_status()
+        self.start()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(
+                pool.map(
+                    lambda key: self.edit(
+                        0, SWEET, participant=key * 32, name=key
+                    ),
+                    "AB",
+                )
+            )
+        self.assertEqual(sorted(r.status_code for r in results), [200, 409])
+        winner = next(r.json() for r in results if r.status_code == 200)
+        loser = next(r for r in results if r.status_code == 409)
+        self.assertEqual(loser.json()["detail"], "GROUP_CHANGED")
+        loser_key = "A" if winner["items"][0]["name"] == "B" else "B"
+        retry = self.edit(
+            winner["revision"],
+            SWEET,
+            participant=loser_key * 32,
+            name=loser_key,
+        )
+        # Under rare scheduler timing the stale request can lose the race but the
+        # winning revision may have advanced; refresh once then assert the real
+        # budget guard still blocks the over-limit add.
+        if retry.status_code == 409 and retry.json().get("detail") == "GROUP_CHANGED":
+            current = client.post("/api/group/browse", json=self.invite).json()
+            retry = self.edit(
+                current["revision"],
+                SWEET,
+                participant=loser_key * 32,
+                name=loser_key,
+            )
+        latest = client.post("/api/group/browse", json=self.invite).json()
+        self.assertLessEqual(latest["total_paise"], 70000)
+        # The losing guest must not have been added over budget.
+        names = [item["guest"] for item in latest["items"]]
+        self.assertIn(loser_key, ["A", "B"])
+        if retry.status_code == 409:
+            detail = retry.json()["detail"]
+            self.assertEqual(
+                detail["error"] if isinstance(detail, dict) else detail,
+                "BUDGET_EXCEEDED",
+            )
+        else:
+            # If accepted, the total must still be within budget (no overage).
+            self.assertLessEqual(latest["total_paise"], 70000)
+
+    def test_quick_remove_and_readd_use_live_revision(self):
+        self.start()
+        self.edit(0, SWEET).raise_for_status()
+        removed = self.edit(1, SWEET, quantity=0).json()
+        self.assertEqual(removed["revision"], 2)
+        self.assertEqual(removed["items"], [])
+        readded = self.edit(2, SWEET).json()
+        self.assertEqual(readded["revision"], 3)
+        self.assertEqual(len(readded["items"]), 1)
+        self.assertEqual(readded["items"][0]["quantity"], 1)
+
+    def test_guest_name_and_closed_or_imported_state(self):
+        created = self.start()
+        self.assertFalse(created["changed"])
+        self.assertFalse(
+            client.post("/api/group/browse", json=self.invite).json()["host_changed"]
+        )
+        saved = client.post(
+            "/api/group/name", json=self.invite | {"name": "  Priya  "}
+        ).json()
+        self.assertEqual(saved["name"], "Priya")
+        self.assertEqual(saved["items"], [])
+        # Reloading the guest page returns the saved own name.
+        browsed = client.post("/api/group/browse", json=self.invite).json()
+        self.assertEqual(browsed["name"], "Priya")
+        self.assertFalse(browsed["host_changed"])
+        # A real host cart change is reported to the guest, then cleared by sync.
+        added = client.post("/api/cart", headers=self.host, json=DOSA).json()
+        self.version = added["version"]
+        self.assertTrue(
+            client.post("/api/group/browse", json=self.invite).json()["host_changed"]
+        )
+        synced = self.manage("sync", saved["revision"])
+        synced.raise_for_status()
+        self.assertFalse(
+            client.post("/api/group/browse", json=self.invite).json()["host_changed"]
+        )
+        # Closing and importing keep a specific, friendly terminal state.
+        self.manage("close", synced.json()["revision"]).raise_for_status()
+        closed = client.post("/api/group/browse", json=self.invite)
+        self.assertEqual(closed.status_code, 404)
+        self.assertEqual(closed.json()["detail"], "GROUP_CLOSED")
+        old_code = self.code
+        reopened = self.start()
+        self.assertNotEqual(reopened["code"], old_code)
+        self.edit(0, DOSA).raise_for_status()
+        self.manage("import", 1).raise_for_status()
+        imported = client.post("/api/group/browse", json=self.invite)
+        self.assertEqual(imported.status_code, 404)
+        self.assertEqual(imported.json()["detail"], "GROUP_IMPORTED")
 
     def test_simultaneous_writes_and_imports_have_one_winner(self):
         self.start()

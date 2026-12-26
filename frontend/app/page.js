@@ -23,12 +23,25 @@ import {
   LoaderCircle,
   Trash2,
   ShieldCheck,
+  Mic,
+  MicOff,
+  Volume2,
+  VolumeX,
+  CloudSun,
+  Sun,
+  CloudRain,
 } from 'lucide-react'
 import Genie, { Tiffin } from './Genie'
 import ChatSidebar from './ChatSidebar'
 import Home from './Home'
 import GroupHost from './GroupHost'
-import { normalizeRequest, selectionRequest } from './language.mjs'
+import {
+  normalizeRequest,
+  selectionRequest,
+  servingCount,
+  clearCartRequest,
+  relativeOffer,
+} from './language.mjs'
 import {
   historicalMessages,
   rememberThread,
@@ -44,18 +57,23 @@ import {
   mealPreferences,
   serviceHours,
   budgetDecision,
+  cheapestOffer,
+  highestRatedOffer,
+  cuisineMismatch,
   deliveryGroups,
   matchingOffer,
   withQuantity,
   capLabel,
   money,
   line,
+  parse,
   api,
   openSession,
   rank,
   matches,
   resolveSelection,
   servingOffer,
+  friendlySteps,
   spiceLabels,
   orderStatus,
 } from './agent.mjs'
@@ -66,6 +84,72 @@ const prompts = [
   [IndianRupee, 'Pocket-friendly', 'Meals under ₹200', 'blue'],
   [Star, 'Local favourites', 'Show me top rated dishes', 'gold'],
 ]
+
+// Suggestions follow kitchen hours in IST, not the viewer's local clock.
+function timePrompt() {
+  const h = Number(
+    new Intl.DateTimeFormat('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      hour: '2-digit',
+      hour12: false,
+    }).format(new Date()),
+  )
+  if (h < 11) return [Sun, 'Morning picks', 'Show me Idli Sambar under ₹300', 'gold']
+  if (h < 16) return [Soup, 'Lunch picks', 'Show me Veg Thali under ₹350', 'green']
+  if (h < 19) return [Timer, 'Snack time', 'Show me Vada Pav under ₹250', 'orange']
+  return [Star, 'Dinner picks', 'Show me Dal Makhani under ₹350', 'blue']
+}
+
+// WMO weather codes from Open-Meteo, mapped to dishes in the catalogue.
+function weatherPrompt(code) {
+  if (code == null) return [CloudSun, 'Weather picks', 'Show me Dal Makhani under ₹300', 'blue']
+  if (code >= 51) return [CloudRain, 'Rainy day', 'Show me Pav Bhaji under ₹300', 'blue']
+  if (code <= 1) return [Sun, 'Sunny day', 'Show me Quinoa Salad under ₹300', 'gold']
+  if (code <= 3 || (code >= 35 && code <= 48))
+    return [CloudSun, 'Cozy weather', 'Show me Masala Dosa under ₹300', 'orange']
+  return [CloudSun, 'Weather picks', 'Show me Dal Makhani under ₹300', 'blue']
+}
+// Every delivery location is a named area inside the selected city. Raw
+// latitude/longitude entry is removed so impossible coordinates cannot be sent.
+const deliveryAreas = {
+  Bengaluru: [
+    ['City centre', 12.9716, 77.5946],
+    ['Indiranagar', 12.9784, 77.6408],
+    ['Koramangala', 12.9352, 77.6245],
+    ['Whitefield', 12.9698, 77.7499],
+  ],
+  Mumbai: [
+    ['City centre', 19.076, 72.8777],
+    ['Andheri West', 19.1197, 72.8464],
+    ['Bandra West', 19.0596, 72.8295],
+    ['Powai', 19.1176, 72.906],
+  ],
+  Delhi: [
+    ['City centre', 28.6139, 77.209],
+    ['Connaught Place', 28.6315, 77.2167],
+    ['Hauz Khas', 28.5535, 77.1984],
+    ['Saket', 28.5228, 77.2066],
+  ],
+  Hyderabad: [
+    ['City centre', 17.385, 78.4867],
+    ['Banjara Hills', 17.4124, 78.4482],
+    ['Jubilee Hills', 17.4315, 78.4071],
+    ['Gachibowli', 17.4401, 78.3489],
+  ],
+  Chennai: [
+    ['City centre', 13.0827, 80.2707],
+    ['T. Nagar', 13.0418, 80.2341],
+    ['Anna Nagar', 13.0878, 80.2785],
+    ['Velachery', 12.9778, 80.2509],
+  ],
+  Pune: [
+    ['City centre', 18.5204, 73.8567],
+    ['Koregaon Park', 18.5362, 73.8946],
+    ['Baner', 18.559, 73.7868],
+    ['Kothrud', 18.5074, 73.8077],
+  ],
+}
+
 const orderLabels = {
   PLACED: 'Order placed',
   ACCEPTED: 'Accepted by the kitchen',
@@ -73,6 +157,26 @@ const orderLabels = {
   OUT_FOR_DELIVERY: 'On the way',
   DELIVERED: 'Delivered',
   CANCELLED: 'Cancelled',
+}
+
+const orderTime = (created) =>
+  new Intl.DateTimeFormat('en-IN', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+    timeZone: 'Asia/Kolkata',
+  }).format(new Date(created * 1000))
+
+function orderRestaurants(receipt) {
+  if (receipt.deliveries?.length)
+    return receipt.deliveries.map((d) => d.restaurant_name).join(', ')
+  if (receipt.restaurant_name) return receipt.restaurant_name
+  return [
+    ...new Set(
+      (receipt.items || [])
+        .map((d) => d.restaurant_name || d.r?.name)
+        .filter(Boolean),
+    ),
+  ].join(', ')
 }
 
 function CartToast({ notice }) {
@@ -164,9 +268,12 @@ function DishDetails({ dish }) {
           ? 'Egg'
           : 'Non-veg'}{' '}
       · Spice {dish.spice_level}/5 ·{' '}
+      {dish.jain_friendly ? 'Jain-labelled' : 'Jain unverified'} ·{' '}
       {dish.allergens.length
-        ? dish.allergens.map((a) => a.replace('_', ' ')).join(', ')
-        : 'No listed allergens'}
+        ? 'Listed allergens: ' +
+          dish.allergens.map((a) => a.replace('_', ' ')).join(', ')
+        : 'Allergen ingredients unknown (no tags listed)'}{' '}
+      (ingredient tags only, not recipe-verified)
     </small>
   )
 }
@@ -335,9 +442,14 @@ function Account({ email, close, history, call }) {
       {history.length ? (
         history.map((o) => (
           <div key={o.order_id} className="item">
-            {o.receipt.items.map((d) => d.quantity + ' × ' + d.name).join(', ')}
+            <strong>Order {o.order_id}</strong>
             <small>
-              {orderLabels[o.status]} · {money(o.receipt.total_paise)}
+              {orderTime(o.created)} · {orderLabels[o.status] || o.status} ·{' '}
+              {money(o.receipt.total_paise)}
+            </small>
+            <small>{orderRestaurants(o.receipt)}</small>
+            <small>
+              {o.receipt.items.map((d) => d.quantity + ' × ' + d.name).join(', ')}
             </small>
           </div>
         ))
@@ -353,17 +465,36 @@ function Account({ email, close, history, call }) {
   )
 }
 
-function Profile({ profile, close, save, busy }) {
+function Profile({ profile, close, save, busy, serverError, clearError }) {
   const [p, set] = useState(profile)
   const [incompatible, warn] = useState([])
+  const [errors, setErrors] = useState({})
+  const areas = deliveryAreas[p.city] || deliveryAreas.Bengaluru
+  const selectedArea = areas.findIndex(([name]) => name === p.address)
   return (
     <MealDialog title="Meal preferences" close={close}>
       <form
-        onChange={() => warn([])}
+        onChange={() => {
+          warn([])
+          setErrors({})
+          clearError()
+        }}
         onSubmit={(e) => {
           e.preventDefault()
+          const next = { ...p, address: p.address.trim() }
+          const errs = {}
+          if (!next.address || next.address.length > 220)
+            errs.address = 'Enter a delivery label between 1 and 220 characters.'
+          if (
+            !Number.isInteger(next.budget) ||
+            next.budget < 1 ||
+            next.budget > 100000
+          )
+            errs.budget = 'Choose a budget between ₹1 and ₹1,00,000.'
+          setErrors(errs)
+          if (Object.keys(errs).length) return
           save(
-            p,
+            next,
             incompatible.map((d) => d.id),
             warn,
           )
@@ -395,39 +526,36 @@ function Profile({ profile, close, save, busy }) {
           </select>
         </label>
         <label>
+          Delivery area
+          <select
+            value={selectedArea < 0 ? 0 : selectedArea}
+            onChange={(e) => {
+              const [name, lat, lng] = areas[Number(e.target.value)]
+              set({ ...p, address: name, lat, lng })
+            }}
+          >
+            {areas.map(([name], i) => (
+              <option value={i} key={name}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
           Delivery address
           <input
             required
             value={p.address || ''}
             maxLength={220}
+            aria-invalid={!!errors.address}
             onChange={(e) => set({ ...p, address: e.target.value })}
           />
         </label>
+        {errors.address && <small role="alert">{errors.address}</small>}
         <small>
-          Delivery times use the coordinates below. They start at the city
-          centre.
+          Delivery times use the selected area in {p.city}. Coordinates are
+          validated against the city on the server.
         </small>
-        <div className="coords">
-          {['lat', 'lng'].map((k) => (
-            <label key={k}>
-              {k === 'lat' ? 'Latitude' : 'Longitude'}
-              <input
-                type="number"
-                step="any"
-                min={k === 'lat' ? -90 : -180}
-                max={k === 'lat' ? 90 : 180}
-                required
-                value={p[k] ?? ''}
-                onChange={(e) =>
-                  set({
-                    ...p,
-                    [k]: e.target.value === '' ? '' : Number(e.target.value),
-                  })
-                }
-              />
-            </label>
-          ))}
-        </div>
         <label>
           Diet
           <select
@@ -453,10 +581,20 @@ function Profile({ profile, close, save, busy }) {
             required
             type="number"
             min="1"
+            max="100000"
+            step="1"
+            aria-invalid={!!errors.budget}
             value={p.budget || ''}
-            onChange={(e) => set({ ...p, budget: Number(e.target.value) })}
+            onChange={(e) =>
+              set({
+                ...p,
+                budget:
+                  e.target.value === '' ? '' : Number(e.target.value),
+              })
+            }
           />
         </label>
+        {errors.budget && <small role="alert">{errors.budget}</small>}
         <div
           className="wrap budgetOptions"
           role="group"
@@ -487,6 +625,7 @@ function Profile({ profile, close, save, busy }) {
               'soy',
               'gluten',
               'shellfish',
+              'fish',
             ].map((a) => (
               <button
                 key={a}
@@ -511,7 +650,7 @@ function Profile({ profile, close, save, busy }) {
         <p className="note">
           Saving keeps your chat and compatible items. These settings replace
           your chat filters, including any time and spice limits. Menus may omit
-          allergens.
+          allergens; labels come from ingredient tags, not verified recipes.
         </p>
         {!!incompatible.length && (
           <p role="alert">
@@ -520,6 +659,7 @@ function Profile({ profile, close, save, busy }) {
             {incompatible.map((d) => d.name).join(', ')}.
           </p>
         )}
+        {serverError && <p role="alert">{serverError}</p>}
         <button disabled={busy} className="primary">
           {incompatible.length
             ? 'Remove listed dishes and save'
@@ -621,6 +761,7 @@ function Chat({ initial }) {
     [busy, setBusy] = useState(false)
   const [modal, setModal] = useState(false),
     [drawer, setDrawer] = useState(false),
+    [drawerLayout, setDrawerLayout] = useState(false),
     [quote, setQuote] = useState(null)
   const [orders, setOrders] = useState([]),
     [trace, setTrace] = useState(''),
@@ -634,8 +775,25 @@ function Chat({ initial }) {
   const [loadingEarlier, setLoadingEarlier] = useState(false)
   const [notice, setNotice] = useState(null)
   const [groupOpen, setGroupOpen] = useState(false)
+  const [weatherCode, setWeatherCode] = useState(null)
+  const [listening, setListening] = useState(false)
+  const [voiceOut, setVoiceOut] = useState(false)
+  const [sseFailed, setSseFailed] = useState(false)
+  const [profileError, setProfileError] = useState('')
+  const recognitionRef = useRef(null)
+  const spokenRef = useRef(0)
   const lastAdded = useRef(null)
   const [pendingServings, setPendingServings] = useState(null)
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 880px)')
+    const update = () => {
+      setDrawerLayout(media.matches)
+      if (!media.matches) setDrawer(false)
+    }
+    update()
+    media.addEventListener('change', update)
+    return () => media.removeEventListener('change', update)
+  }, [])
   useEffect(() => {
     if (!notice) return
     const timer = setTimeout(() => setNotice(null), 2500)
@@ -798,11 +956,15 @@ function Chat({ initial }) {
                 ? 'That would go over your budget. Try fewer servings or a cheaper dish.'
                 : /401|Unauthorized|expired token/.test(message)
                   ? 'Your session expired. Start a new chat to reconnect.'
-                  : /PREVIEW_REQUIRED|BILL_CHANGED/.test(message)
-                    ? 'That bill expired or changed. Please review the cart again.'
-                    : /UNAVAILABLE|RESTRICTED/.test(message)
-                      ? 'That dish is no longer available for your preferences.'
-                      : 'I couldn’t complete that request. Please try again.',
+                  : /429|wait a minute|too many requests/.test(message)
+                    ? 'Too many requests right now. Please wait a minute and try again.'
+                    : /Failed to fetch|NetworkError|network|offline|load failed/i.test(message)
+                      ? 'You appear to be offline. Check your connection and try again.'
+                      : /PREVIEW_REQUIRED|BILL_CHANGED/.test(message)
+                        ? 'That bill expired or changed. Please review the cart again.'
+                        : /UNAVAILABLE|RESTRICTED/.test(message)
+                          ? 'That dish is no longer available for your preferences.'
+                          : 'I couldn’t complete that request. Please try again.',
       )
       setDrawer(false)
     } finally {
@@ -874,8 +1036,22 @@ function Chat({ initial }) {
     sync(await call('clearSearch', { version: cart.version }))
     retirePicks()
     say(
-      'Cleared the search price, time and spice filters. I kept your cart, diet, exclusions and saved maximum.',
+      'Cleared all temporary chat filters. Your saved diet, allergens, cart and preferences stay in place.',
     )
+  }
+  async function clearCart() {
+    if (!cart.items.length)
+      return say('Your cart is already empty. What would you like to eat?')
+    const c = await call('edit', {
+      grouped: true,
+      version: cart.version,
+      items: [],
+    })
+    setCart(c)
+    setFilters(c.limits)
+    setQuote(null)
+    retirePicks()
+    say('Cleared your cart. What would you like to eat?')
   }
   function sync(me) {
     if (me.orders) setHistory(me.orders)
@@ -926,6 +1102,7 @@ function Chat({ initial }) {
     })
   }
   function savePreferences(p, remove, warn) {
+    setProfileError('')
     run(async () => {
       let result
       try {
@@ -935,11 +1112,12 @@ function Chat({ initial }) {
           remove,
         })
       } catch (error) {
-        setModal(false)
-        throw error
+        setProfileError(error.message)
+        return
       }
       if (result.incompatible) return warn(result.incompatible)
       sync(result)
+      setProfileError('')
       setModal(false)
       retirePicks()
       say(
@@ -982,6 +1160,61 @@ function Chat({ initial }) {
     init.current = true
     restore(initial)
   }, [initial])
+
+  useEffect(() => {
+    const [lat, lng] = cities[profile.city] || cities.Bengaluru
+    const ctl = new AbortController()
+    fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&current=weather_code&timezone=auto`, { signal: ctl.signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => setWeatherCode(d?.current?.weather_code ?? null))
+      .catch(() => {})
+    return () => ctl.abort()
+  }, [profile.city])
+
+  useEffect(() => {
+    if (!voiceOut || !messages.length) return
+    const last = [...messages].reverse().find((m) => !m.user && m.text)
+    if (!last || typeof window === 'undefined' || !window.speechSynthesis) return
+    if (spokenRef.current === messages.length) return
+    spokenRef.current = messages.length
+    window.speechSynthesis.cancel()
+    const u = new SpeechSynthesisUtterance(last.text)
+    u.lang = 'en-IN'
+    window.speechSynthesis.speak(u)
+  }, [messages, voiceOut])
+
+  function toggleVoice() {
+    if (typeof window === 'undefined') return
+    const Ctor = window.SpeechRecognition || window.webkitSpeechRecognition
+    if (!Ctor) {
+      say('Voice input is not supported in this browser. You can type your request instead.')
+      return
+    }
+    if (listening) {
+      recognitionRef.current?.stop()
+      setListening(false)
+      return
+    }
+    try {
+      const rec = new Ctor()
+      rec.lang = 'en-IN'
+      rec.interimResults = false
+      rec.maxAlternatives = 1
+      rec.onresult = (e) => {
+        const text = e.results?.[0]?.[0]?.transcript
+        if (text) send(text)
+      }
+      rec.onend = () => setListening(false)
+      rec.onerror = () => setListening(false)
+      recognitionRef.current = rec
+      setListening(true)
+      rec.start()
+    } catch {
+      setListening(false)
+      say('Microphone access was denied. You can type your request instead.')
+    }
+  }
+
   useEffect(() => {
     const history = scroll.current
     if (!history) return
@@ -1008,21 +1241,34 @@ function Chat({ initial }) {
     .map((o) => o.order_id)
     .join(',')
   useEffect(() => {
-    if (!activeIds) return
-    let stopped = false,
-      timer
+    if (!sessionTag || typeof EventSource === 'undefined') return
+    setSseFailed(false)
+    const source = new EventSource(
+      '/api/orders/stream?tag=' + encodeURIComponent(sessionTag),
+    )
+    source.onmessage = (event) => {
+      try {
+        const rows = JSON.parse(event.data).orders
+        if (!Array.isArray(rows)) return
+        for (const row of rows) updateOrder(row)
+      } catch {}
+    }
+    source.onerror = () => {
+      source.close()
+      setSseFailed(true)
+    }
+    return () => source.close()
+  }, [sessionTag])
+  useEffect(() => {
+    if (!activeIds || !sessionTag || (typeof EventSource !== 'undefined' && !sseFailed)) return
+    let stopped = false
+    let timer
     const poll = async () => {
       try {
         const rows = activeIds.includes(',')
           ? (await call('me')).orders
           : [await call('track_order', { order_id: activeIds })]
-        if (!stopped)
-          setOrders((list) =>
-            list.map((o) => {
-              const fresh = rows.find((row) => row.order_id === o.order_id)
-              return fresh ? orderStatus(o, fresh) : o
-            }),
-          )
+        if (!stopped) for (const row of rows) updateOrder(row)
       } catch {
       } finally {
         if (!stopped) timer = setTimeout(poll, 5000)
@@ -1033,11 +1279,12 @@ function Chat({ initial }) {
       stopped = true
       clearTimeout(timer)
     }
-  }, [sessionTag, activeIds])
-  function check(items, f = filters) {
-    // Spice describes the next suggestion. It doesn't invalidate earlier picks.
-    if (items.some((d) => !matches(d, { ...f, spice: undefined })))
-      throw Error('RESTRICTED')
+  }, [sessionTag, activeIds, sseFailed])
+  function check(items) {
+    // Cart additions follow saved preferences only. Temporary chat filters
+    // shape suggestions, not what a shopper is allowed to put in their cart.
+    const saved = { diet: profile.diet, avoid: profile.allergens }
+    if (items.some((d) => !matches(d, saved))) throw Error('RESTRICTED')
   }
   async function change(d, q, add = false) {
     if (q > 99) throw Error('QUANTITY_LIMIT')
@@ -1123,11 +1370,19 @@ function Chat({ initial }) {
     retirePicks()
     updateOrder(result)
     sync(await call('me'))
-    say('Your order is confirmed. I’ll keep you posted here.', {
-      tools: 'place_order',
-    })
+    say(
+      `Order ${result.order_id} confirmed on ${orderTime(result.created)} for ${orderRestaurants(result.receipt)}. Status: ${orderLabels[result.status] || result.status}. Total: ${money(result.receipt.total_paise)}. The items are not kept in your cart after checkout.`,
+      { tools: 'place_order' },
+    )
   }
-  async function discover(text, f, swap) {
+  async function discover(
+    text,
+    f,
+    swap,
+    exclude = [],
+    fallbackExclude = exclude,
+    servings = 1,
+  ) {
     const rows = []
     let count = 0,
       total = 0
@@ -1145,29 +1400,77 @@ function Chat({ initial }) {
         setTrace('Genie is checking menus…')
       },
     )
-    const picks = rank(rows, text, f)
-      .filter(
-        (d) =>
-          !swap ||
-          (!cart.items.some((x) => x.id === d.id) &&
-            d.spice_level < swap.spice_level),
+    const servingCap = Math.min(
+      f.cap ?? Infinity,
+      profile.budget == null
+        ? Infinity
+        : profile.budget * 100 - Number(!!profile.exclusive),
+    )
+    const choose = (blocked) =>
+      rank(
+        rows.filter((d) => !blocked.includes(d.r.id)),
+        text,
+        f,
       )
-      .filter((d, i, a) => a.findIndex((x) => x.name === d.name) === i)
-      .slice(0, 4)
+        .filter(
+          (d) =>
+            !swap ||
+            (!cart.items.some((x) => x.id === d.id) &&
+              d.spice_level < swap.spice_level),
+        )
+        .filter(
+          (d) =>
+            servings <= 1 ||
+            d.price * servings * 105 + 2000 <= servingCap,
+        )
+        .filter((d, i, a) => a.findIndex((x) => x.name === d.name) === i)
+        .slice(0, 4)
+    let picks = choose(exclude)
+    if (!picks.length && fallbackExclude.length !== exclude.length)
+      picks = choose(fallbackExclude)
     const tools = 'search_restaurants → get_menu × ' + count
-    if (!picks.length)
+    if (!picks.length) {
+      if (!total)
+        return say(
+          'No restaurants are available here right now. Try another city or check opening hours.',
+          { tools },
+        )
+      if (servings > 1) {
+        const eligible = rank(rows, text, f)
+        const oneServing = 'Show me food for one person'
+        if (eligible.length) {
+          const cheapest = Math.min(
+            ...eligible.map((d) => d.price * servings * 105 + 2000),
+          )
+          const savedCap =
+            profile.budget == null
+              ? Infinity
+              : profile.budget * 100 - Number(!!profile.exclusive)
+          const limit =
+            servingCap === savedCap
+              ? 'your saved maximum of ' + money(servingCap)
+              : 'your search limit of ' + money(servingCap)
+          return say(
+            `The lowest total I can find for ${servings} servings is ${money(cheapest)}, including delivery and tax. That is above ${limit}. Try fewer servings or edit your meal preferences.`,
+            { tools, followUp: oneServing },
+          )
+        }
+        return say(
+          `I can’t find ${servings} servings that fit your current diet, allergen, budget and delivery filters. Try fewer servings or edit your meal preferences.`,
+          { tools, followUp: oneServing },
+        )
+      }
       return say(
-        !total
-          ? 'No restaurants are available here right now. Try another city or check opening hours.'
-          : 'No matching meals within your preferences. Try a different dish or start a new chat to reset search limits.',
+        'No matching meals within your preferences. Try a different dish or edit your meal preferences.',
         { tools },
       )
+    }
     if (swap) {
       const d = picks[0]
       const updated = cart.items.map((item) =>
         item.id === swap.id ? { ...d, quantity: item.quantity } : item,
       )
-      check(updated, { ...f, spice: undefined })
+      check(updated)
       return withBudget(updated, async (approved) => {
         const c = await saveLines(updated, approved)
         setCart(c)
@@ -1180,10 +1483,15 @@ function Chat({ initial }) {
             '. The new total is ' +
             money(c.total_paise) +
             '.',
-          { tools: tools + ' → PUT /api/cart' },
+          { tools: tools + ' → Updated your cart' },
         )
       })
     }
+    if (servings > 1)
+      return say(
+        `Here are options for ${servings} people. Prices include tax and delivery for ${servings} servings. Nothing was added to your cart.`,
+        { picks: picks.map((d) => servingOffer(d, servings)), tools },
+      )
     say('Here are my picks. Prices include tax and delivery for one serving.', {
       picks,
       tools,
@@ -1208,6 +1516,32 @@ function Chat({ initial }) {
       const t = normalizeRequest(text)
       const selection = selectionRequest(t, pendingServings)
       setPendingServings(null)
+      const budgetChange = t.match(
+        /^(?:change|set|update) (?:my )?(?:max(?:imum)? )?budget (?:to|of|is|as) (?:₹|rs\.?|inr\s*)?(-?\d[\d,]*)\s*(?:rupees?|rs\.?|inr)?$/,
+      )
+      if (budgetChange) {
+        const amount = Number(budgetChange[1].replaceAll(',', ''))
+        if (!Number.isSafeInteger(amount) || amount <= 0 || amount > 100000)
+          return say(
+            'A budget cannot be negative or zero. Choose a positive amount up to ₹1,00,000.',
+          )
+        const result = await call('profile', {
+          version: cart.version,
+          profile: { ...profile, budget: amount },
+          remove: [],
+        })
+        if (result.incompatible)
+          return say(
+            'I can’t apply that budget with the items currently in your cart. Remove the incompatible dishes first.',
+          )
+        sync(result)
+        retirePicks()
+        return say(
+          'Saved your maximum budget as ' +
+            money(amount * 100) +
+            '. I’ll use it for new suggestions and checkout.',
+        )
+      }
       if (
         /^(?:(?:change|edit|update|set) (?:my )?)?(?:meal preferences?|food preferences?|preferences?|diet|allergens?|budget)(?: to .+)?$/.test(
           t,
@@ -1222,17 +1556,29 @@ function Chat({ initial }) {
         retirePicks()
         return say(clarification, { search: true })
       }
-      if (/^(?:clear|reset|remove) (?:my |the )?(?:search )?filters?$/.test(t))
+      if (
+        /^(?:undo|clear|reset|remove) (?:my |the )?(?:last |temporary |chat )?(?:dietary |allergen |food |search )?(?:filters?|restrictions?|limits?)$/.test(
+          t,
+        )
+      )
         return clearSearch()
-      if (/^(no|stop|cancel|do not order)$/.test(t))
-        return say('Okay, I won’t place an order.')
-      if (/^cancel (?:my |the )?order$/.test(t)) {
+      if (/^(?:cancel|stop)(?: (?:my |the )?orders?)?$/.test(t)) {
+        const active = orders.filter(
+          (o) => !['DELIVERED', 'CANCELLED'].includes(o.status),
+        )
+        if (!active.length)
+          return say('There’s no active order to cancel.')
+        const order = active[0]
+        if (['PLACED', 'ACCEPTED'].includes(order.status))
+          return say(
+            `Order ${order.order_id} is currently “${orderLabels[order.status]}”. To confirm cancellation, tap Cancel order next to it. Cancellation stays open until the kitchen starts preparing. Nothing has been cancelled yet.`,
+          )
         return say(
-          orders.some((o) => ['PLACED', 'ACCEPTED'].includes(o.status))
-            ? 'Choose Cancel order next to the restaurant below. I haven’t cancelled anything yet.'
-            : 'There’s no order that can be cancelled right now.',
+          `Order ${order.order_id} is currently “${orderLabels[order.status]}”. It can no longer be cancelled because preparation has started.`,
         )
       }
+      if (/^(?:no|nope|nah|do not order)(?:\s+(?:thanks|thank you|problem|worries))?$/.test(t))
+        return say('Okay, I won’t place an order.')
       if (
         /^(track|track (?:my )?orders?|where (?:is|are) my orders?)$/.test(t)
       ) {
@@ -1250,10 +1596,109 @@ function Chat({ initial }) {
       }
       if (/^(checkout|review|preview|review order|preview order)$/.test(t))
         return review()
-      if (/^(order dinner|order food|hi|hello|order|dinner|lunch)$/.test(t))
+      if (clearCartRequest(t)) return clearCart()
+      if (/^(?:thanks|thank you|thanks a lot|thank you so much|nandri|dhanyavaad|shukriya)$/.test(t))
+        return say('Happy to help! Tell me what you’d like to eat next.')
+      if (/^(?:help|what can you do|how does this work)$/.test(t))
+        return say(
+          'Tell me a dish, cuisine, spice level, budget or delivery time. I’ll show you current menus, check your diet and allergens, and let you review the full bill before ordering.',
+        )
+      if (/^(?:how spicy(?: is it)?|spice level|what does spice mean)$/.test(t))
+        return say(
+          'Dishes show a spice level from 1 to 5. “Mild” means 1–2, “spicy” means 4–5, and “extra spicy” means 5. Allergen and ingredient details are listed under each dish.',
+        )
+      if (/^(?:show me )?(?:the )?(?:highest|top|best)[ -]?rated (?:dishes?|meals?|food|options?)?$/.test(t))
+        return discover('', filters)
+      const offer = relativeOffer(t)
+      if (offer) {
+        const q = servingCount(offer.quantityWord)
+        if (!Number.isInteger(q) || q < 1 || q > 99)
+          return say('Choose between 1 and 99 servings.')
+        const shown = messages.findLast(
+          (m) => !m.stale && (m.picks?.length || m.previews?.length),
+        )
+        const result = (offer.mode === 'cheapest'
+          ? cheapestOffer
+          : highestRatedOffer)(
+          shown && !shown.previews ? shown.picks : [],
+          {
+            profile: mealPreferences(profile, filters),
+            now,
+            quantity: q,
+            cart: cart.items,
+          },
+        )
+        if (result.error)
+          return say(
+            shown
+              ? `I don’t have an available dish from your last results that fits your current diet, allergens, budget and opening hours` +
+                  (offer.mode === 'cheapest'
+                    ? ' as the cheapest choice.'
+                    : ' as the highest rated choice.') +
+                  ' Show me options first, or tap a dish to add it.'
+              : 'I don’t have your last results to choose from. Show me options first, then tell me which one to add.',
+            { followUp: 'Show me top rated dishes' },
+          )
+        if (result.tied)
+          return say(
+            (offer.mode === 'cheapest'
+              ? 'Several dishes from your last results tie as the cheapest at ' +
+                money(result.min) + '.'
+              : 'Several dishes from your last results tie as the highest rated at ' +
+                result.min +
+                ' stars.') + ' Which one should I add?',
+            { picks: result.tied },
+          )
+        const best = result.dish
+        return change(
+          best,
+          (cart.items.find((i) => i.id === best.id)?.quantity ?? 0) + q,
+          true,
+        )
+      }
+      if (/^(?:show me )?(?:other|another|different) restaurants?(?: only)?$/.test(t)) {
+        const cartRestaurants = [
+          ...new Set(cart.items.map((d) => d.restaurant_id)),
+        ]
+        const shown = messages.findLast(
+          (m) => !m.stale && (m.picks?.length || m.previews?.length),
+        )
+        const shownRestaurants = [
+          ...new Set((shown?.picks || shown?.previews || []).map((d) => d.r.id)),
+        ]
+        return discover(
+          '',
+          filters,
+          null,
+          [...new Set([...cartRestaurants, ...shownRestaurants])],
+          cartRestaurants,
+        )
+      }
+      if (/^(?:order dinner|order food|hi|hello|hey|order|dinner|lunch)$/.test(t))
         return say(
           'What kind of meal would you like? Try a dish, cuisine or spice level.',
         )
+      const requested = parse(t)
+      if (
+        (requested.cap != null &&
+          (!Number.isSafeInteger(requested.cap) || requested.cap <= 0)) ||
+        (requested.eta != null &&
+          (!Number.isSafeInteger(requested.eta) || requested.eta <= 0))
+      )
+        return say(
+          requested.cap != null && requested.cap <= 0
+            ? 'A budget cannot be negative or zero. Please choose a positive amount, such as ₹300.'
+            : 'Please choose a positive delivery time in minutes.',
+        )
+      const servingGroup = t.match(
+        /^(?:(?:show me |suggest |find |get me |give me )?(?:some )?)?(?:food|meals?|dishes?|options?|picks?) for (one|two|three|four|five|six|seven|eight|nine|ten|\d+) (?:people|persons?|servings?|portions?)$/,
+      )
+      if (servingGroup && !/^(?:add|order|place)\b/.test(t)) {
+        const people = servingCount(servingGroup[1])
+        if (!people || people > 99)
+          return say('How many people should I plan for? Choose between 1 and 99.')
+        return discover('', filters, null, [], [], people)
+      }
       const qty = t.match(
         /^(?:make it|change to|set quantity to) (one|two|three|\d+)$/,
       )
@@ -1314,7 +1759,21 @@ function Chat({ initial }) {
       await api(
         sessionTag,
         'turn',
-        { text, version: cart.version, subject: menu?.subject },
+        {
+          text,
+          version: cart.version,
+          subject: menu?.subject,
+          lastPicks: menu && !menu.stale
+            ? (menu.picks ?? []).map((d) => ({
+                id: d.id,
+                restaurant_id: d.restaurant_id,
+              }))
+            : [],
+          shownRestaurants:
+            menu && !menu.stale
+              ? [...new Set((menu.picks ?? []).map((d) => d.r.id))].slice(0, 12)
+              : [],
+        },
         (row) => {
           if (row.error) throw Error(row.error)
           if (row.reply)
@@ -1365,7 +1824,7 @@ function Chat({ initial }) {
       if (search) retirePicks()
       if (bill) setQuote(bill)
       const tools = [
-        ...(plan ? [plan.fallback ? 'Menu' : 'Qwen 2.5'] : []),
+        ...(plan ? [plan.fallback ? 'Used quick suggestions' : 'Understood your request'] : []),
         ...Array.from(new Set(steps)).map(
           (k) =>
             k +
@@ -1398,27 +1857,46 @@ function Chat({ initial }) {
   const edit = (d, q) => run(() => change(d, q))
   const count = cart.items.reduce((s, d) => s + d.quantity, 0)
   const currentProfile = mealPreferences(profile, filters)
+  const chatFiltersActive =
+    filters.cap != null ||
+    filters.eta != null ||
+    filters.spice != null ||
+    (filters.diet && filters.diet !== profile.diet) ||
+    (filters.avoid || []).some((a) => !profile.allergens.includes(a))
   const hasRecentMeals = history
     .slice(0, 10)
     .some((o) => o.status !== 'CANCELLED')
   const shortcuts = hasRecentMeals
     ? [[Clock3, 'Order again', 'Show my usual', 'gold'], ...prompts.slice(0, 3)]
     : prompts
+  const hasBiryani =
+    ['Chennai', 'Hyderabad', 'Mumbai'].includes(currentProfile.city) &&
+    currentProfile.diet !== 'jain'
   const dishes =
     currentProfile.diet === 'nonveg'
       ? [
-          'Hyderabadi chicken biryani',
-          'Mutton biryani',
+          ...(hasBiryani
+            ? ['Hyderabadi chicken biryani', 'Mutton biryani']
+            : []),
           'Chicken curry',
           'Fish fry',
         ]
       : currentProfile.diet === 'jain'
         ? ['Jain food', 'Jain dosa']
-        : ['Masala dosa', 'Paneer', 'Fried rice', 'Biryani']
+        : [
+            'Masala dosa',
+            'Paneer',
+            'Fried rice',
+            ...(hasBiryani ? ['Biryani'] : []),
+          ]
+  const timePick = timePrompt()
+  const weatherPick = weatherPrompt(weatherCode)
   const quickPicks = [
     ...(hasRecentMeals ? [shortcuts[0]] : []),
+    timePick,
+    weatherPick,
     [Flame, 'Spicy under ₹300', prompts[0][2]],
-    [Soup, 'Biryani', 'Show me biryani'],
+    ...(hasBiryani ? [[Soup, 'Biryani', 'Show me biryani']] : []),
     ...prompts.slice(1),
     ...dishes
       .filter((name) => name !== 'Biryani')
@@ -1455,18 +1933,79 @@ function Chat({ initial }) {
     >
       <Leaf size={15} />
       <span className="prefsLabel">Edit preferences</span>
-      {diets[currentProfile.diet]} <i />{' '}
+      {diets[profile.diet]} <i />{' '}
       {profile.budget
         ? money(profile.budget * 100) + ' max'
         : 'No saved maximum'}{' '}
-      {currentProfile.allergens.length > 0 &&
-        ' · ' + currentProfile.allergens.length + ' excluded'}
+      {profile.allergens.length > 0 &&
+        ' · ' + profile.allergens.length + ' excluded'}
+      {chatFiltersActive && ' · chat filters'}
       <SlidersHorizontal size={15} />
     </button>
   )
+  const orderCards = orders.map((order) => (
+    <div className="tracking" key={order.order_id}>
+      <strong>
+        Order {order.order_id} · {orderLabels[order.status] || order.status}
+      </strong>
+      <small className="orderMeta">{orderRestaurants(order.receipt)}</small>
+      <small className="orderMeta">
+        {orderTime(order.created)} · {money(order.receipt.total_paise)}
+        {order.receipt.deliveries?.length > 1 &&
+          ' · ' + order.receipt.deliveries.length + ' restaurants'}
+        {order.remaining_minutes > 0 &&
+          ' · ~' + order.remaining_minutes + ' min'}
+      </small>
+      <small className="cancelWindow">
+        {['PLACED', 'ACCEPTED'].includes(order.status)
+          ? 'Cancellation open until the kitchen starts preparing'
+          : order.status === 'CANCELLED'
+            ? 'Cancelled · items are not restored to your cart'
+            : order.status === 'DELIVERED'
+              ? 'Delivered · cancellation closed'
+              : 'Cancellation closed · preparation has started'}
+      </small>
+      {['PLACED', 'ACCEPTED'].includes(order.status) && (
+        <button
+          disabled={busy}
+          aria-label={
+            'Cancel order from ' +
+            (orderRestaurants(order.receipt) || 'restaurant') +
+            ' for ' +
+            money(order.receipt.total_paise)
+          }
+          onClick={() => {
+            if (
+              !window.confirm(
+                'Cancel order ' +
+                  order.order_id +
+                  '? You can cancel until the kitchen starts preparing it. Cancelled items are not restored to your cart; you can order again from your history.',
+              )
+            )
+              return
+            run(async () => {
+              const cancelled = await call('cancel_order', {
+                order_id: order.order_id,
+              })
+              updateOrder(cancelled)
+              say(
+                'Order ' +
+                  cancelled.order_id +
+                  ' is now ' +
+                  (orderLabels[cancelled.status] || cancelled.status) +
+                  '. Cancelled items are not restored to your cart; use “Show my usual” to order them again.',
+              )
+            })
+          }}
+        >
+          Cancel order
+        </button>
+      )}
+    </div>
+  ))
   return (
     <>
-      <header className={notice && !drawer ? 'hasNotice' : undefined}>
+      <header className={notice && !(drawer && drawerLayout) ? 'hasNotice' : undefined}>
         <div className="brand">
           <Genie size={44} />
           Twiggy <b>Genie</b>
@@ -1504,7 +2043,7 @@ function Chat({ initial }) {
         >
           Account
         </button>
-        {notice && !drawer && <CartToast notice={notice} />}
+        {notice && !(drawer && drawerLayout) && <CartToast notice={notice} />}
       </header>
       <main>
         <section className="chat" aria-label="Genie chat">
@@ -1523,7 +2062,7 @@ function Chat({ initial }) {
             {cityButton}
             {preferences}
           </div>
-          {(filters.cap != null || filters.eta || filters.spice) && (
+          {chatFiltersActive && (
             <div className="searchBudget">
               <span>
                 {[
@@ -1543,6 +2082,12 @@ function Chat({ initial }) {
                       Math.min(filters.eta, profile.max_eta ?? Infinity) +
                       ' min',
                   spiceLabels[filters.spice],
+                  filters.diet &&
+                    filters.diet !== profile.diet &&
+                    diets[filters.diet],
+                  ...(filters.avoid || [])
+                    .filter((a) => !profile.allergens.includes(a))
+                    .map((a) => 'Avoid ' + a.replace('_', ' ')),
                 ]
                   .filter(Boolean)
                   .join(' · ')}
@@ -1569,7 +2114,7 @@ function Chat({ initial }) {
             </div>
           )}
           <div className="history" aria-live="polite" ref={scroll}>
-            {!messages.length && !orders.length ? (
+            {!messages.length ? (
               <div className="welcome">
                 <Genie size={128} />
                 <h1>
@@ -1597,6 +2142,7 @@ function Chat({ initial }) {
                     </button>
                   ))}
                 </div>
+                {orderCards}
               </div>
             ) : (
               <div className="thread">
@@ -1669,7 +2215,10 @@ function Chat({ initial }) {
                                   </small>
                                 )}
                                 <small>
-                                  {d.r.name} · ★ {d.rating}
+                                  {d.r.name} · {d.r.cuisine}
+                                  {cuisineMismatch(d.r) &&
+                                    ' (name may not reflect cuisine)'}{' '}
+                                  · ★ {d.rating}
                                   {open &&
                                     !m.previews &&
                                     d.estimated_minutes != null &&
@@ -1724,8 +2273,8 @@ function Chat({ initial }) {
                         {m.bill && <Bill cart={m.bill} detail />}
                         {m.tools && (
                           <details className="steps">
-                            <summary>View steps</summary>
-                            <code>{m.tools}</code>
+                            <summary>How I found this</summary>
+                            <p>{friendlySteps(m.tools)}</p>
                           </details>
                         )}
                       </div>
@@ -1750,39 +2299,7 @@ function Chat({ initial }) {
                     review={() => run(review)}
                   />
                 )}
-                {orders.map((order) => (
-                  <div className="tracking" key={order.order_id}>
-                    <strong>
-                      {order.receipt.restaurant_name} ·{' '}
-                      {orderLabels[order.status]}
-                    </strong>
-                    {order.remaining_minutes > 0 &&
-                      ' · ~' + order.remaining_minutes + ' min'}{' '}
-                    · {money(order.receipt.total_paise)}
-                    {['PLACED', 'ACCEPTED'].includes(order.status) && (
-                      <button
-                        disabled={busy}
-                        aria-label={
-                          'Cancel order from ' +
-                          order.receipt.restaurant_name +
-                          ' for ' +
-                          money(order.receipt.total_paise)
-                        }
-                        onClick={() =>
-                          run(async () =>
-                            updateOrder(
-                              await call('cancel_order', {
-                                order_id: order.order_id,
-                              }),
-                            ),
-                          )
-                        }
-                      >
-                        Cancel order
-                      </button>
-                    )}
-                  </div>
-                ))}
+                {orderCards}
               </div>
             )}
           </div>
@@ -1820,13 +2337,32 @@ function Chat({ initial }) {
                 send(input)
               }}
             >
+              <button
+                type="button"
+                className={listening ? 'mic on' : 'mic'}
+                aria-label={listening ? 'Stop voice input' : 'Start voice input'}
+                title={listening ? 'Listening… tap to stop' : 'Voice order'}
+                disabled={busy || !sessionTag}
+                onClick={toggleVoice}
+              >
+                {listening ? <MicOff size={18} /> : <Mic size={18} />}
+              </button>
               <input
                 aria-label="Message Genie"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 maxLength={500}
-                placeholder="Ask Genie or tap a suggestion"
+                placeholder={listening ? 'Listening…' : 'Ask Genie or tap a suggestion'}
               />
+              <button
+                type="button"
+                className={voiceOut ? 'mic on' : 'mic'}
+                aria-label={voiceOut ? 'Turn voice replies off' : 'Turn voice replies on'}
+                title={voiceOut ? 'Voice replies on' : 'Read replies aloud'}
+                onClick={() => setVoiceOut((v) => !v)}
+              >
+                {voiceOut ? <Volume2 size={18} /> : <VolumeX size={18} />}
+              </button>
               <button
                 aria-label="Send"
                 disabled={!input.trim() || busy || !sessionTag}
@@ -1847,7 +2383,7 @@ function Chat({ initial }) {
                   setFilters(c.limits)
                   setQuote(null)
                   retirePicks()
-                  setDrawer(true)
+                  setDrawer(drawerLayout)
                   say('Group picks added. Check the combined bill before confirming.')
                 })
               }
@@ -1858,11 +2394,11 @@ function Chat({ initial }) {
             </small>
           </div>
         </section>
-        {drawer && (
+        {drawer && drawerLayout && (
           <div className="shade backdrop" onClick={() => setDrawer(false)} />
         )}
-        <aside className={drawer ? 'open' : ''}>
-          {notice && drawer && <CartToast notice={notice} />}
+        <aside className={drawer && drawerLayout ? 'open' : ''}>
+          {notice && drawer && drawerLayout && <CartToast notice={notice} />}
           <div className="carthead">
             <ShoppingBag size={21} />
             Your cart <span>{count}</span>
@@ -1970,6 +2506,16 @@ function Chat({ initial }) {
             >
               Review order <ArrowUpRight size={17} />
             </button>
+            {!!count && (
+              <button
+                type="button"
+                className="link clearCart"
+                disabled={busy}
+                onClick={() => run(clearCart)}
+              >
+                Clear cart
+              </button>
+            )}
           </footer>
         </aside>
       </main>
@@ -2005,10 +2551,15 @@ function Chat({ initial }) {
       )}
       {modal && (
         <Profile
-          profile={currentProfile}
-          close={() => setModal(false)}
+          profile={profile}
+          close={() => {
+            setProfileError('')
+            setModal(false)
+          }}
           save={savePreferences}
           busy={busy}
+          serverError={profileError}
+          clearError={() => setProfileError('')}
         />
       )}
       {decision && (
@@ -2038,7 +2589,7 @@ function Chat({ initial }) {
             </button>
           </div>
           <p className="note">
-            {profile.city} · {diets[currentProfile.diet]} ·{' '}
+            {profile.city} · {diets[profile.diet]} ·{' '}
             {profile.budget
               ? money(profile.budget * 100) + ' max'
               : 'No saved maximum'}
@@ -2073,6 +2624,7 @@ function Chat({ initial }) {
 }
 
 function Bill({ cart, detail }) {
+  if (!cart.items.length) return null
   return (
     <div className="bill">
       {detail && (

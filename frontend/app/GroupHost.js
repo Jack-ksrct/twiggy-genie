@@ -33,27 +33,29 @@ function HostDialog({
   const link = useRef(null)
   const [copy, setCopy] = useState('')
   const [closing, setClosing] = useState(false)
-  const { data, error, busy, change, refresh } = useGroup(() =>
-    call('groupCurrent'),
-  )
+  const { data, error, busy, change, revision, refresh, pendingKey } =
+    useGroup(() => call('groupCurrent'))
   useEffect(() => {
     const node = dialog.current
-    node.showModal()
-    return () => node.close()
+    if (node && !node.open) node.showModal()
+    return () => {
+      if (node?.open) node.close()
+    }
   }, [])
   const url = data ? window.location.origin + '/group/' + data.code : ''
   const waiting = busy || disabled
   const foreign = typeof open === 'string' && data?.code !== open
-  const act = (name, extra, success) =>
+  const act = (name, extra, success, key = null) =>
     change(
       () =>
         call(name, {
           version: cart.version,
-          ...(data ? { code: data.code, revision: data.revision } : {}),
+          ...(data ? { code: data.code, revision: revision() } : {}),
           ...extra,
         }),
       success,
       onStale,
+      key,
     )
   async function copyInvite() {
     try {
@@ -171,26 +173,38 @@ function HostDialog({
           </div>
           <div role="status">{copy}</div>
           <p>
-            Share privately. Friends can edit their own picks. If you change
-            your cart or preferences,{' '}
+            Share privately. Friends can edit only their own picks. Only you can
+            update the shared list from your cart or import picks.
+          </p>
+          {data.changed ? (
+            <div className="groupWarning">
+              Your cart or preferences changed. Update the list before importing.{' '}
+              <button
+                type="button"
+                className="groupPrimary"
+                disabled={waiting}
+                onClick={() => act('groupSync')}
+              >
+                Update the list
+              </button>
+            </div>
+          ) : (
             <button
+              type="button"
               className="groupText"
               disabled={waiting}
               onClick={() => act('groupSync')}
             >
-              update the list
+              Update the list
             </button>
-            .
-          </p>
-          {data.changed && (
-            <div className="groupWarning">
-              Your cart changed. Update the list before importing.
-            </div>
           )}
           <GroupCart
             data={data}
-            remove={(line_id) => act('groupRemove', { line_id })}
+            remove={(line_id) =>
+              act('groupRemove', { line_id }, undefined, 'line:' + line_id)
+            }
             busy={waiting}
+            pendingKey={pendingKey}
           />
           <p>
             Import adds your friends’ picks once and closes this link. You’ll

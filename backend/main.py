@@ -1,4 +1,5 @@
 import asyncio
+import json as _json
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -8,11 +9,10 @@ from secrets import token_urlsafe
 from threading import RLock
 from time import time
 from typing import Annotated, Literal
-from unicodedata import category
 
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from mcp.server.fastmcp import Context, FastMCP
 from psycopg.types.json import Jsonb
@@ -63,10 +63,22 @@ class Signup(Credentials):
     @classmethod
     def check_password(cls, value: str) -> str:
         # Existing accounts can still sign in with their original password.
-        kinds = {category(char) for char in value}
-        if not {"Lu", "Ll", "Nd"} <= kinds or not any(
-            kind[0] in {"P", "S"} for kind in kinds
-        ):
+        if not store.valid_password(value):
+            raise ValueError("Password requirements not met")
+        return value
+
+
+class PasswordReset(Input):
+    email: str = Field(
+        min_length=5, max_length=254, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
+    )
+    code: str = Field(min_length=12, max_length=64)
+    password: str = Field(min_length=8, max_length=256, repr=False)
+
+    @field_validator("password")
+    @classmethod
+    def check_password(cls, value: str) -> str:
+        if not store.valid_password(value):
             raise ValueError("Password requirements not met")
         return value
 
@@ -96,6 +108,11 @@ def signup(body: Signup, guest: Annotated[str | None, Depends(previous_guest)]):
 @app.post("/api/login")
 def login(body: Credentials, guest: Annotated[str | None, Depends(previous_guest)]):
     return store.login(body.email.lower(), body.password, guest=guest)
+
+
+@app.post("/api/password/reset")
+def password_reset(body: PasswordReset):
+    return store.reset_password(body.email.lower(), body.code, body.password)
 
 
 @app.post("/api/logout")
@@ -204,7 +221,9 @@ def reset_chat(body: Revision, s=web_session):
 
 class Limits(Input):
     version: int | None = Field(None, ge=0)
-    cap: int | None = Field(None, ge=0)
+    # Search caps are stored in paise. Bound them to the same ₹1,00,000 ceiling
+    # as the saved profile maximum so temporary filters cannot exceed it.
+    cap: int | None = Field(None, ge=0, le=10_000_000)
     eta: int | None = Field(None, gt=0)
     avoid: list[str] = Field(default_factory=list, max_length=32)
     diet: Literal["jain", "veg", "eggetarian", "nonveg"] | None = None
@@ -248,9 +267,9 @@ def restrict(body: Limits, s=web_session):
 @app.post("/api/limits/clear")
 def clear_search(body: Revision, s=web_session):
     body.check(s)
-    # Keep dietary restrictions and allergens until explicitly edited.
-    for key in ("cap", "profile_budget_for", "eta", "spice"):
-        s.limits.pop(key, None)
+    # Undo every temporary chat filter. Saved diet and allergen constraints stay
+    # in the account profile and continue to be enforced by Session.profile.
+    s.limits = {}
     s.version += 1
     s.quote = None
     return me(s)
@@ -977,6 +996,47 @@ class Placement(Approval):
     pass
 
 
+@app.get("/api/orders/stream")
+async def order_stream(auth: Bearer):
+    async def events():
+        seen = None
+        while True:
+            def read():
+                with store.database().connection() as db:
+                    owner = store.owner_for(db, auth.credentials)
+                    rows = db.execute(
+                        """select id from orders where owner=%s and status not in ('DELIVERED','CANCELLED')
+                           order by created desc limit 20""",
+                        (owner,),
+                    ).fetchall()
+                    active = [store.advance(db, row[0], owner) for row in rows]
+                    if active:
+                        return active
+                    recent = db.execute(
+                        """select id from orders where owner=%s
+                           order by created desc limit 1""",
+                        (owner,),
+                    ).fetchone()
+                    return [store.advance(db, recent[0], owner)] if recent else []
+            try:
+                orders = await run_in_threadpool(read)
+            except HTTPException:
+                return
+            payload = _json.dumps({"orders": orders}, default=str)
+            if payload != seen:
+                seen = payload
+                yield f"data: {payload}\n\n"
+            else:
+                yield ": keepalive\n\n"
+            await asyncio.sleep(2)
+
+    return StreamingResponse(
+        events(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "private, no-store", "X-Accel-Buffering": "no"},
+    )
+
+
 @app.post("/api/orders")
 def submit(body: Placement, s=web_session):
     verify_or_existing = s.db.execute(
@@ -1003,10 +1063,18 @@ def group_edit(body: groups.Edit):
     return groups.guest(body, now())
 
 
+@app.post("/api/group/name")
+def group_name(body: groups.Rename):
+    return groups.guest(body, now())
+
+
 @app.get("/api/group/current")
 def group_current(s=web_session):
     row = groups.find(s.db, None, owner=s.owner)
-    return groups.view(row, now(), cart=basket_items(s)) if row else None
+    if not row:
+        return None
+    cart = basket_items(s)
+    return groups.view(row, now(), cart=cart, state=groups.host_state(s, cart))
 
 
 @app.post("/api/group/create")
@@ -1022,16 +1090,18 @@ def group_manage(
     s=web_session,
 ):
     row = groups.host_row(s, body)
-    _, city, payload, _ = row
+    city, payload = row[1], row[2]
     if action == "close":
-        groups.close(s, body.code)
+        groups.close(s, body.code, "closed")
         return {"closed": True}
     Revision(version=body.version).check(s)
     if city != s.base.city:
         raise HTTPException(409, "CITY_MISMATCH")
     cart = basket_items(s)
     if action == "import":
-        if cart != payload["host"]:
+        if cart != payload["host"] or groups.is_changed(
+            payload, groups.host_state(s, cart)
+        ):
             raise HTTPException(409, "HOST_CHANGED")
         if not payload["items"]:
             raise HTTPException(409, "GROUP_EMPTY")
@@ -1053,7 +1123,7 @@ def group_manage(
             ],
         )
         result = replace_cart(update, s)
-        groups.close(s, body.code)
+        groups.close(s, body.code, "imported")
         return result
     if action == "sync":
         payload.update(groups.snapshot(s, cart))
@@ -1066,7 +1136,9 @@ def group_manage(
             raise HTTPException(409, "INVALID_LINE")
         items.remove(target)
     groups.save(s.db, row)
-    return groups.view(row, now(), cart=cart)
+    return groups.view(
+        row, now(), cart=cart, state=groups.host_state(s, cart)
+    )
 
 
 @app.post("/api/orders/{key}/cancel")

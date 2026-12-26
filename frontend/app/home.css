@@ -183,6 +183,85 @@
 .homeSwitch button:hover {
   text-decoration: underline;
 }
+.homeCard .link {
+  color: var(--accent);
+  font-weight: 650;
+  text-decoration: underline;
+  min-height: 36px;
+  margin-top: 8px;
+}
+.recoveryNotice,
+.recoveryDialog {
+  background: #fcf8ef;
+  color: #3c2a19;
+  border: 1px solid #dfc9a8;
+  border-radius: 16px;
+  padding: 20px;
+  box-shadow: 0 18px 44px #4a2e171f;
+}
+.recoveryNotice {
+  margin-top: 20px;
+  border-top: 2px solid #83b674;
+}
+.recoveryNotice h3,
+.recoveryDialog h2 {
+  margin: 0 0 8px;
+  font-size: 18px;
+}
+.recoveryNotice p,
+.recoveryDialog p {
+  font-size: 14px;
+  line-height: 1.5;
+  margin: 8px 0 12px;
+}
+.recoveryDialog {
+  width: min(92vw, 440px);
+  max-height: 90dvh;
+  overflow: auto;
+}
+.recoveryDialog .row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.recoveryDialog form {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+}
+.recoveryDialog form > label {
+  display: grid;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.recoveryDialog input {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid #d8c4a6;
+  border-radius: 10px;
+  background: #fffdf8;
+  font: inherit;
+}
+.recoveryCode {
+  display: block;
+  font-size: 18px;
+  letter-spacing: 0.08em;
+  font-weight: 700;
+  background: #fff3d7;
+  border: 1px dashed #cb5a2a;
+  border-radius: 10px;
+  padding: 12px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.recoveryNotice .primary,
+.recoveryDialog .primary {
+  margin-top: 14px;
+  min-height: 44px;
+  width: 100%;
+}
 @media (max-width: 800px) {
   .homeBar {
     width: 90%;
@@ -232,5 +311,40 @@
   }
   .homePair label {
     margin-bottom: 0;
+  }
+}
+@media (max-height: 700px) {
+  .homeGrid {
+    align-content: start;
+    padding: 14px 0 24px;
+  }
+  .welcomeArt {
+    display: none;
+  }
+  .homeCard {
+    padding: 18px 20px;
+  }
+  .homeCard form {
+    margin-top: 10px;
+  }
+  .homeCard form > label {
+    margin-bottom: 8px;
+  }
+  .homeCard .primary {
+    margin-top: 12px;
+    min-height: 42px;
+  }
+  .homeSwitch {
+    margin-top: 12px;
+    padding-top: 10px;
+  }
+  .passwordRules {
+    margin-top: 6px;
+  }
+  .passwordRules ul {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 10px;
+    margin-top: 4px;
   }
 }

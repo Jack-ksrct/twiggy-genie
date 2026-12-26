@@ -150,6 +150,109 @@ export function withQuantity(items, dish, quantity, adding = false) {
   return items.map((item, i) => (i === index ? { ...item, quantity } : item))
 }
 
+// Flag exact duplicate catalog rows (same restaurant, name and price) so they
+// are not shown twice. Size variants keep their own labels and catalog prices:
+// never invent a price or assume a larger size must cost more.
+export function catalogIssues(rows) {
+  const seen = new Map()
+  const flagged = new Set()
+  for (const d of rows || []) {
+    const key = d.restaurant_id + '|' + d.name + '|' + d.price
+    if (seen.has(key)) {
+      if (d.id != null) flagged.add(d.id)
+    } else seen.set(key, d.id)
+  }
+  return flagged
+}
+
+// Some kitchen names imply a cuisine that disagrees with the tagged cuisine.
+// Show the tagged cuisine explicitly and flag the mismatch instead of relying
+// on the name to describe what the kitchen serves.
+const nameCuisine = [
+  [/dosa/, /south indian/],
+  [/chaat/, /street food/],
+  [/sweet/, /desserts/],
+  [/dragon/, /chinese/],
+  [/tiffin/, /south indian/],
+]
+export function cuisineMismatch(r) {
+  if (!r?.name || !r?.cuisine) return false
+  const name = r.name.toLowerCase()
+  const cuisine = r.cuisine.toLowerCase()
+  return nameCuisine.some(([hint, expected]) => hint.test(name) && !expected.test(cuisine))
+}
+
+const stepLabels = {
+  search_restaurants: 'Checked nearby kitchens',
+  get_menu: 'Read live menus',
+  view_cart: 'Reviewed your cart',
+  add_to_cart: 'Added your dish',
+  preview_order: 'Prepared your bill',
+  place_order: 'Placed your order',
+  track_order: 'Checked order status',
+  cancel_order: 'Cancelled your order',
+  'Qwen 2.5': 'Understood your request',
+  Qwen: 'Understood your request',
+  Menu: 'Used quick suggestions',
+  'Understood your request': 'Understood your request',
+  'Used quick suggestions': 'Used quick suggestions',
+  'PUT /api/cart': 'Updated your cart',
+  'Updated your cart': 'Updated your cart',
+}
+
+export function friendlySteps(tools) {
+  return String(tools)
+    .split(' → ')
+    .map((step) => {
+      const [name, count] = step.split(' × ')
+      // Never surface internal model, HTTP or API names in "View steps".
+      const label =
+        stepLabels[name] ||
+        (/qwen|api\/|\b(?:get|put|post|patch|delete)\b|model|tool|token|mcp/i.test(
+          name,
+        )
+          ? 'Checked your details'
+          : name)
+      return count && Number(count) > 1 ? label + ' (' + count + ')' : label
+    })
+    .join(' → ')
+}
+
+// Resolve "the cheapest one" / "the highest rated" strictly within the last
+// displayed results. Revalidate diet, allergens, saved maximum and opening
+// hours; never search the whole catalogue or substitute another dish.
+function bestOffer(picks, { profile, now, quantity = 1, cart = [] }, mode) {
+  if (!Array.isArray(picks) || !picks.length) return { error: 'NO_RESULTS' }
+  const saved = { diet: profile.diet, avoid: profile.allergens }
+  const maximum =
+    profile.budget == null
+      ? Infinity
+      : profile.budget * 100 - Number(!!profile.exclusive)
+  const eligible = picks.filter(
+    (d) =>
+      d.id &&
+      d.r &&
+      matches(d, saved) &&
+      d.total_paise <= maximum &&
+      serviceHours(d.r.open_hours, now)?.open !== false &&
+      (cart.find((i) => i.id === d.id)?.quantity ?? 0) + quantity <= 99,
+  )
+  if (!eligible.length) return { error: 'NONE_ELIGIBLE' }
+  const score = (d) =>
+    mode === 'highestRated' ? d.rating : d.total_paise
+  const best = Math[mode === 'highestRated' ? 'max' : 'min'](
+    ...eligible.map(score),
+  )
+  const tied = eligible.filter((d) => score(d) === best)
+  return tied.length > 1 ? { tied, min: best } : { dish: tied[0] }
+}
+export function cheapestOffer(picks, options) {
+  return bestOffer(picks, options, 'cheapest')
+}
+export function highestRatedOffer(picks, options) {
+  return bestOffer(picks, options, 'highestRated')
+}
+
 // A tap on a saved menu can add only the exact, freshly validated offer.
 export function matchingOffer(picks, offer) {
   if (!offer.previousPrice || !picks?.length) return null
@@ -204,28 +307,36 @@ export const line = (d, q) => ({
 })
 
 export async function api(sessionTag, name, args, onRow) {
-  const response = await fetch('/api/genie', {
-    method: 'POST',
-    keepalive: name === 'appendChat',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(sessionTag ? { 'x-twiggy-session': sessionTag } : {}),
-    },
-    body: JSON.stringify({ name, args }),
-  })
+  let response
+  try {
+    response = await fetch('/api/genie', {
+      method: 'POST',
+      keepalive: name === 'appendChat',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(sessionTag ? { 'x-twiggy-session': sessionTag } : {}),
+      },
+      body: JSON.stringify({ name, args }),
+    })
+  } catch {
+    throw Error('You appear to be offline. Check your connection and try again.')
+  }
   if (!response.ok) {
-    const error = (await response.json().catch(() => null))?.error
+    const body = await response.json().catch(() => null)
+    const error = body?.error
     if (
       error === 'SESSION_CHANGED' ||
       (sessionTag && response.status === 401 && name !== 'login')
     )
       window.location.reload()
-    throw Error(
+    const failure = Error(
       error ||
         (response.status === 429
           ? 'Please wait a minute before retrying.'
           : 'Request failed'),
     )
+    if (body && typeof body === 'object') failure.details = body
+    throw failure
   }
   if (['login', 'signup', 'logout'].includes(name)) {
     // Other tabs can refresh stale account views. Never store credentials.
@@ -266,6 +377,7 @@ const exclusions = {
   gluten: /gluten|wheat|maida/,
   dairy: /dairy|milk|lactose|cheese|butter|ghee|paneer|curd/,
   shellfish: /shellfish|prawns?|shrimp|crabs?|lobster/,
+  fish: /fish|salmon|tuna|cod|pomfret|sardines?|anchov(?:y|ies)|rohu|katla|mackerel/,
 }
 const knownExclusion = new RegExp(
   '^(?:nuts?|' +
@@ -275,40 +387,69 @@ const knownExclusion = new RegExp(
     ')$',
 )
 
+const unverifiedModifiers = /^(?:spice|spices|spicy|heat|masala|chilli|chili|sugar|sugars|delivery|shipping|pickup)$/
+const filler =
+  /^(?:any|all|the|a|an|much|extra|too\s+much|my|some|of)\s+|\s*(?:foods?|pizzas?|desserts?|meals?|dishes?|items?|options?|restaurants?|near\s+me|please|for\s+me|at\s+all|in\s+it|in\s+the\s+dish)$/g
+
 export function exclusionClarification(text) {
-  const t = text
+  // "Peanut butter" is an understood ingredient combination, not an unknown
+  // single ingredient. Butter maps to the catalog's dairy exclusion.
+  let t = text
     .trim()
     .toLowerCase()
     .replace(/[.!?]+$/, '')
-  if (!/allerg|intoleran|\b(?:without|avoid|exclude|no)\s|\bfree\b/.test(t))
-    return null
-  // Only accept a complete list. Ambiguous prose goes back to the user
-  // before any chat action can change preferences or select a meal.
-  const list = t.match(
-    /\b(?:allergic to|intolerant to|no|without|avoid|exclude)\s+(.+)$/,
+    .replace(/\bpeanut butter\b/g, 'peanut and dairy')
+  // A polite acknowledgement at the start is conversation, not an exclusion.
+  t = t.replace(/^(?:no|nope|nah)[,\s]+(?:thanks|thank you)[,!\s]*/, '')
+  if (!t) return null
+  // Polite replies and delivery offers are not ingredient exclusions.
+  if (
+    /^(?:(?:no|nope|nah)\s*(?:thanks|thank you|problem|worries|issues?|problem\s+at\s+all|thanks\s+a\s+lot|thank\s+you\s+so\s+much)?|never mind)$/.test(
+      t,
+    )
   )
-  if (list && !/allerg|intoleran|\bfree\b/.test(t.slice(0, list.index))) {
-    const terms = list[1]
-      .replace(/,\s*i(?: am|'m) (?:vegetarian|jain)$/, '')
+    return null
+  if (!/allerg|intoleran|\b(?:without|avoid|exclude|no)\s|\b[\w -]+[ -]free\b/.test(t))
+    return null
+  if (
+    /\bfree (?:delivery|pickup|shipping)\b/.test(t) &&
+    !/allerg|intoleran|\b(?:without|avoid|exclude|no)\s/.test(t)
+  )
+    return null
+  const phrases = []
+  const directives = [
+    ...t.matchAll(/\b(?:allergic to|intolerant to|no|without|avoid|exclude)\s+/gi),
+  ]
+  for (let i = 0; i < directives.length; i++) {
+    const start = directives[i].index + directives[i][0].length
+    const end = directives[i + 1]?.index ?? t.length
+    phrases.push(t.slice(start, end).split(/[,;!?]/)[0])
+  }
+  for (const match of t.matchAll(/\b([\w -]+?)[ -]free\b/gi))
+    phrases.push(match[1])
+  if (!phrases.length)
+    return 'I can’t verify the full exclusion list. Please send it separately, such as “avoid peanuts and dairy”. The catalog covers peanuts, tree nuts, eggs, soy, gluten, dairy, shellfish and fish. If an exclusion is outside that list, I can’t filter for it.'
+  for (const phrase of phrases) {
+    const terms = phrase
       .replace(
         /,?\s+(?:under|below|within|up to)\s+(?:₹|rs\.?)?\s*\d[\d,.]*(?:\s+min(?:ute)?s?)?$/,
         '',
       )
       .split(/\s*(?:,\s*(?:and\b)?|\band\b|\bor\b|&)\s*/)
-      .map((term) => term.replace(/^(?:no|without|avoid|exclude)\s+/, ''))
-    if (terms.every((term) => knownExclusion.test(term))) return null
+      .map((term) =>
+        term
+          .trim()
+          .replace(filler, '')
+          .replace(/\s+/g, ' ')
+          .trim(),
+      )
+      .filter(Boolean)
+    if (
+      !terms.every((term) => knownExclusion.test(term) || unverifiedModifiers.test(term))
+    )
+      return 'I can’t verify the full exclusion list. Please send it separately, such as “avoid peanuts and dairy”. The catalog covers peanuts, tree nuts, eggs, soy, gluten, dairy, shellfish and fish. If an exclusion is outside that list, I can’t filter for it.'
   }
-  // A standalone "gluten free" clause can follow a meal request.
-  const clauses = t.split(/,\s*/)
-  const free = clauses.pop().match(/^([\w -]+?)[ -]free$/)
-  if (
-    free &&
-    knownExclusion.test(free[1]) &&
-    (clauses.length === 0 ||
-      /^(?:jain|vegetarian|veg) food$/.test(clauses.join(', ')))
-  )
-    return null
-  return 'I can’t verify the full exclusion list. Please send it separately, such as “avoid peanuts and dairy”. The catalog covers peanuts, tree nuts, eggs, soy, gluten, dairy and shellfish. If an exclusion is outside that list, I can’t filter for it.'
+  return null
 }
 
 // Parse time first so a request like "under 30 mins" never sets a ₹30 cap.
@@ -317,6 +458,13 @@ const timePhrase =
 const pricePhrase =
   /(?:\b(under|below|up to|within|budget(?: of| is)?|less than|at most|max(?:imum)?)\s*(?:rs\.?|inr|₹)?|(?:₹|\brs\.?|\binr))\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)(k\b)?(?![\d.]|\s*(?:min|hrs?|hours?)\b)(?:\s*(?:rs\.?|rupees?|inr)\b)?/g
 const strict = /^(?:under|below|less than)$/
+const rangeSource =
+  '\\b(under|below|less than|between|from)?\\s*(?:₹|\\brs\\.?|\\binr)?\\s*(\\d[\\d,]*(?:\\.\\d{1,2})?)\\s*(?:to|and|-|–)\\s*(?:₹|\\brs\\.?|\\binr)?\\s*(\\d[\\d,]*(?:\\.\\d{1,2})?)(?!\\s*(?:min|hrs?|hours?|people|persons|servings?|portions?))'
+const rangePhrase = new RegExp(rangeSource)
+const rangeGlobal = new RegExp(rangeSource, 'g')
+const negativeBudgetPhrase =
+  /\b(?:budget|cap|maximum|under)\s*(?:of|is|to)?\s*(?:₹|\brs\.?|\binr\s*)?-\s*\d+/g
+const politePrefix = /^(?:no|nope|nah)[,\s]+(?:thanks|thank you)[,!\s]*/i
 
 export function parse(text, previous = {}) {
   const t = text
@@ -329,11 +477,14 @@ export function parse(text, previous = {}) {
         (/h(?:ou)?rs?$/.test(phrase) ? 60 : 1) -
       Number(strict.test(qualifier)),
   )
-  const prices = [...t.replace(timePhrase, ' ').matchAll(pricePhrase)].map(
+  const withoutTimes = t.replace(timePhrase, ' ')
+  const prices = [...withoutTimes.matchAll(pricePhrase)].map(
     ([, qualifier, amount, k]) =>
       Math.round(Number(amount.replaceAll(',', '')) * (k ? 100000 : 100)) -
       Number(strict.test(qualifier)),
   )
+  const negativeBudget = withoutTimes.match(negativeBudgetPhrase)
+  const range = withoutTimes.match(rangePhrase)
   const avoid = new Set(previous.avoid)
   const directive = t.match(
     /\b(?:no|without|avoid|exclude|allergic to|intolerant to)\b/,
@@ -347,13 +498,33 @@ export function parse(text, previous = {}) {
       avoid.add('peanut')
       avoid.add('tree_nut')
     }
+    const expanded = subject.replace(/\bpeanut butter\b/g, 'peanut dairy')
     for (const [key, re] of Object.entries(exclusions))
-      if (re.test(subject)) avoid.add(key)
+      if (re.test(expanded)) avoid.add(key)
   }
   return {
     ...previous,
     avoid: [...avoid],
-    cap: prices.length ? Math.min(...prices) : previous.cap,
+    cap: negativeBudget
+      ? -1
+      : range
+        ? Math.round(
+            Math.max(
+              Number(range[2].replaceAll(',', '')),
+              Number(range[3].replaceAll(',', '')),
+            ) * 100,
+          ) - Number(strict.test(range[1]))
+        : prices.length
+          ? Math.min(...prices)
+          : previous.cap,
+    floor: range
+      ? Math.round(
+          Math.min(
+            Number(range[2].replaceAll(',', '')),
+            Number(range[3].replaceAll(',', '')),
+          ) * 100,
+        )
+      : undefined,
     eta: times.length ? Math.min(...times) : previous.eta,
     diet: /jain/.test(t)
       ? 'jain'
@@ -364,9 +535,9 @@ export function parse(text, previous = {}) {
           : /\bveg(etarian)?\b/.test(t)
             ? 'veg'
             : previous.diet,
-    spice: /\b(?:less spicy|mild|not spicy|non[ -]?spicy)\b/.test(t)
+    spice: /\b(?:less spicy|mild|not spicy|non[ -]?spicy|(?:no|without|avoid|exclude)\s+(?:any\s+|much\s+)?(?:spice|spicy|heat|masala)|(?:spice|spicy)[ -]?free)\b/.test(t)
       ? -1
-      : /\bextra spicy\b/.test(t)
+      : /\b(?:extra|very(?:\s+very)?|super|fiery)\s+spicy\b/.test(t)
         ? 2
         : /\b(?:spicy|hot)\b/.test(t)
           ? 1
@@ -382,6 +553,7 @@ export function matches(d, f) {
     soy: /soy|tofu/i,
     gluten: /wheat|bread|naan|roti/i,
     shellfish: /shrimp|prawn|crab/i,
+    fish: /fish|salmon|tuna|cod|pomfret|sardine|anchov|rohu|katla|mackerel/i,
   }
   return (
     !(f.avoid || []).some(
@@ -407,7 +579,10 @@ export function matches(d, f) {
 export function foodQuery(text) {
   return text
     .replace(/^(?:(?:hi|hey|hello|bro|genie)\b[\s,!?.]*)+/i, '')
+    .replace(politePrefix, ' ')
     .replace(timePhrase, ' ')
+    .replace(rangeGlobal, ' ')
+    .replace(negativeBudgetPhrase, ' ')
     .replace(pricePhrase, ' ')
     .replace(
       /\b(?:no|without|avoid|exclude|allergic to|intolerant to)\s+.*$/,
@@ -415,7 +590,7 @@ export function foodQuery(text) {
     )
     .replace(/\b(?:tree[ -]nuts?|\w+)[ -]free\b/g, ' ')
     .replace(
-      /\b(?:i(?:'m| am) (?:a )?|i(?:'d like| feel like) |how about |can i have |something to eat|give me|please|show me|suggest me)\b/g,
+      /\b(?:i(?:'m| am) (?:a )?|i(?:'d like| feel like) |how about |can i have |something to eat|give me|please|just|show me|suggest me)\b/g,
       ' ',
     )
     .replace(
@@ -441,20 +616,31 @@ export function foodTerms(text) {
     )
 }
 
-export function rank(rows, text, f) {
+export function rank(rows, text, f, anyGroups = null) {
   const t = text.toLowerCase()
   const terms = foodTerms(t)
+  const issues = catalogIssues(rows)
+  const matchTerms = (d) => {
+    const haystack = (
+      (d.name || '') +
+      ' ' +
+      (d.r?.name || '') +
+      ' ' +
+      (d.r?.cuisine || '')
+    ).toLowerCase()
+    return anyGroups?.length
+      ? anyGroups.some((group) => group.every((term) => haystack.includes(term)))
+      : terms.every((term) => haystack.includes(term))
+  }
   return rows
     .filter(
       (d) =>
+        !issues.has(d.id) &&
         matches(d, f) &&
+        d.total_paise >= (f.floor ?? 0) &&
         d.total_paise <= (f.cap ?? Infinity) &&
         d.estimated_minutes <= (f.eta ?? Infinity) &&
-        terms.every((term) =>
-          (d.name + ' ' + d.r.name + ' ' + d.r.cuisine)
-            .toLowerCase()
-            .includes(term),
-        ),
+        matchTerms(d),
     )
     .sort((a, b) =>
       /quick|fast/.test(t)

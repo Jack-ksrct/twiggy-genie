@@ -1,11 +1,15 @@
 import hashlib
+import hmac
 import os
+import re
+import secrets
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from secrets import token_urlsafe
 from threading import BoundedSemaphore
 from time import time
+from unicodedata import category
 
 from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
@@ -25,6 +29,7 @@ create table if not exists accounts(
 create table if not exists tokens(
  digest text primary key, owner text references accounts not null,
  expires timestamptz not null);
+alter table accounts add column if not exists recovery_digest text;
 alter table accounts add column if not exists created_at timestamptz not null default now();
 alter table accounts add column if not exists saved_drafts jsonb not null default '{}';
 alter table accounts add column if not exists cart_line_order text[] not null default '{}';
@@ -107,6 +112,19 @@ def database():
     return pool
 
 
+def effective_profile(base, limits):
+    """Combine saved profile constraints with temporary chat filters."""
+    p = base.model_copy(deep=True)
+    p.allergens = sorted(set(p.allergens + limits.get("avoid", [])))
+    diets = ["all", "nonveg", "eggetarian", "veg", "jain"]
+    if p.diet != "nonveg":
+        p.diet = max([p.diet, limits.get("diet", "all")], key=diets.index)
+    eta = limits.get("eta")
+    if eta:
+        p.max_eta = min(p.max_eta or eta, eta)
+    return p
+
+
 def clean(profile):
     profile.address = profile.address.strip()
     if not profile.address:
@@ -115,6 +133,13 @@ def clean(profile):
         raise HTTPException(422, "Supply both lat and lng")
     if profile.lat is None:
         profile.lat, profile.lng = CENTRES[profile.city]
+    else:
+        center_lat, center_lng = CENTRES[profile.city]
+        if (
+            abs(profile.lat - center_lat) > 0.5
+            or abs(profile.lng - center_lng) > 0.5
+        ):
+            raise HTTPException(422, "Coordinates outside the delivery city")
     try:
         profile.allergens = sorted(exclusions(profile.allergens))
     except ValueError as exc:
@@ -124,6 +149,57 @@ def clean(profile):
 
 def digest(token):
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+def recovery_code():
+    """A high-entropy single-use code shown once at signup and after a reset."""
+    raw = secrets.token_hex(8).upper()
+    return '-'.join(raw[i : i + 4] for i in range(0, len(raw), 4))
+
+
+def recovery_digest(code):
+    return digest(re.sub(r'[\s-]+', '', code).upper())
+
+
+def valid_password(value):
+    kinds = {category(char) for char in value}
+    return (
+        8 <= len(value) <= 256
+        and {"Lu", "Ll", "Nd"} <= kinds
+        and any(kind[0] in {"P", "S"} for kind in kinds)
+    )
+
+
+def reset_password(email, code, password):
+    """Atomic password reset using the single-use recovery code."""
+    reserve_login(email)
+    supplied = recovery_digest(code)
+    with database().connection() as db:
+        row = db.execute(
+            "select id,recovery_digest from accounts where email=%s", (email,)
+        ).fetchone()
+    expected = row[1] if row and row[1] else recovery_digest(recovery_code())
+    if not hmac.compare_digest(supplied, expected):
+        raise HTTPException(401, "Invalid email or recovery code")
+    if not valid_password(password):
+        raise HTTPException(422, "Password requirements not met")
+    new_code = recovery_code()
+    with password_slots:
+        password_hash = hasher.hash(password)
+    with database().connection() as db:
+        updated = db.execute(
+            """update accounts set password_hash=%s, recovery_digest=%s
+               where id=%s and recovery_digest=%s returning id""",
+            (password_hash, recovery_digest(new_code), row[0], expected),
+        ).fetchone()
+        if not updated:
+            raise HTTPException(401, "Invalid email or recovery code")
+        # A password reset ends every existing session on the account.
+        db.execute("delete from tokens where owner=%s", (row[0],))
+        db.execute(
+            "delete from auth_windows where identity_digest=%s", (digest(email),)
+        )
+        return {**issue(db, row[0], "web"), "recoveryCode": new_code}
 
 
 def issue(db, owner, audience="web"):
@@ -180,20 +256,26 @@ def create(profile, email=None, password=None, *, audience="web", guest=None):
     if password:
         with password_slots:
             password_hash = hasher.hash(password)
+    code = recovery_code() if email and audience == "web" else None
     try:
         with database().connection() as db:
             db.execute(
-                "insert into accounts(id,email,password_hash,profile) values(%s,%s,%s,%s)",
+                """insert into accounts(id,email,password_hash,profile,recovery_digest)
+                   values(%s,%s,%s,%s,%s)""",
                 (
                     owner,
                     email,
                     password_hash,
                     Jsonb(profile.model_dump()),
+                    recovery_digest(code) if code else None,
                 ),
             )
             if email and audience == "web":
                 keep_guest_chats(db, owner, guest)
-            return issue(db, owner, audience)
+            result = issue(db, owner, audience)
+            if code:
+                result["recoveryCode"] = code
+            return result
     except UniqueViolation:
         raise HTTPException(409, "Account already exists")
 
@@ -234,15 +316,7 @@ class Session:
 
     @property
     def profile(self):
-        p = self.base.model_copy(deep=True)
-        p.allergens = sorted(set(p.allergens + self.limits.get("avoid", [])))
-        diets = ["all", "nonveg", "eggetarian", "veg", "jain"]
-        if p.diet != "nonveg":
-            p.diet = max([p.diet, self.limits.get("diet", "all")], key=diets.index)
-        eta = self.limits.get("eta")
-        if eta:
-            p.max_eta = min(p.max_eta or eta, eta)
-        return p
+        return effective_profile(self.base, self.limits)
 
 
 def session_for(db, token, audience="web"):

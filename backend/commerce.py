@@ -33,6 +33,7 @@ evidence = {
     "soy": r"soy|soya|tofu",
     "gluten": r"wheat|naan|roti|bread|paratha|maida",
     "shellfish": r"prawns?|shrimp|crab|lobster",
+    "fish": r"fish|salmon|tuna|cod|pomfret|sardines?|anchov(?:y|ies)|rohu|katla|mackerel",
 }
 
 
@@ -45,7 +46,7 @@ class Profile(Input):
     city: Literal["Bengaluru", "Delhi", "Mumbai", "Pune", "Chennai", "Hyderabad"]
     diet: Literal["veg", "nonveg", "jain", "eggetarian", "all"]
     allergens: list[str] = Field(default_factory=list, max_length=32)
-    budget: int | None = Field(None, gt=0)
+    budget: int | None = Field(None, gt=0, le=100000)
     exclusive: bool = False
     max_eta: int | None = Field(None, gt=0)
     lat: float | None = Field(None, ge=-90, le=90)

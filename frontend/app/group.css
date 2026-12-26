@@ -255,6 +255,71 @@ dialog.groupDialog {
   color: var(--ink);
   margin-top: 6px;
 }
+.groupTotal .groupIncludes {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 4px;
+}
+.groupClosed {
+  margin-top: 18px;
+  text-align: center;
+  padding: 34px 24px;
+}
+.groupClosed h1 {
+  margin-bottom: 8px;
+}
+.groupClosed p {
+  color: var(--muted);
+  margin: 0 auto;
+  max-width: 420px;
+}
+.groupPage .groupBudget small {
+  flex-basis: 100%;
+  font-weight: 400;
+  color: var(--muted);
+}
+.groupBudget {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  align-items: center;
+  background: #eff6ec;
+  border-radius: 12px;
+  padding: 10px 12px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--leaf);
+  margin: 12px 0;
+}
+.groupBudgetAlert {
+  background: #fff0e2;
+  border: 1px solid #e3c7ad;
+  border-radius: 14px;
+  padding: 12px 14px;
+  margin: 12px 0;
+  color: #912e17;
+  font-size: 14px;
+}
+.groupBudgetAlert p {
+  color: inherit;
+  margin: 6px 0;
+}
+.groupAlternatives {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.groupAlternatives .groupAdd {
+  font-size: 13px;
+  min-height: 36px;
+  padding: 6px 11px;
+  background: var(--paper);
+}
+.groupFields .groupPrimary {
+  grid-column: 1 / -1;
+}
 @media (max-width: 760px) {
   .groupGrid,
   .groupFields {

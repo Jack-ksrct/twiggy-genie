@@ -143,7 +143,25 @@ if (shared.restaurants.length) {
   )
 }
 const end = await host('groupCreate', { version })
-await host('groupClose', { code: end.code, version, revision: end.revision })
+const guest = browser()
+const named = await guest('groupName', { code: end.code, name: '  Ananyá  ' })
+assert.equal(named.revision, end.revision + 1)
+assert.equal(named.items.length, 0)
+await guest('groupName', { code: end.code, name: 'A‮B' }, 422)
+const conflict = await guest(
+  'groupEdit',
+  {
+    code: end.code,
+    revision: 0,
+    restaurant_id: 'R007',
+    dish_id: 'D0151',
+    quantity: 1,
+    name: 'Ananya',
+  },
+  409,
+)
+assert.equal(conflict.error, 'GROUP_CHANGED')
+await host('groupClose', { code: end.code, version, revision: named.revision })
 assert.equal(await host('groupCurrent'), null)
 await other('groupBrowse', { code: end.code }, 404)
 await host('logout')

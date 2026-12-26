@@ -128,7 +128,8 @@ http
       if (
         path.startsWith('/api/') &&
         !allowed.has(path) &&
-        path !== '/api/genie'
+        path !== '/api/genie' &&
+        path !== '/api/orders/stream'
       )
         return res.writeHead(404).end()
       const headers = { ...req.headers }

@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { ArrowRight, CheckCircle2, Circle, Eye, EyeOff } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { ArrowRight, CheckCircle2, Circle, Eye, EyeOff, X } from 'lucide-react'
 import { passwordChecks } from './password.mjs'
 import Genie from './Genie'
 import { api, cities, defaults, diets } from './agent.mjs'
@@ -67,9 +67,26 @@ function WelcomeArt() {
 export default function Home({ checking, failed, legacyTag, signedIn }) {
   const [signup, setSignup] = useState(false)
   const [visible, setVisible] = useState(false)
+  const [typed, setTyped] = useState(false)
   const [rules, setRules] = useState(() => passwordChecks(''))
   const [error, setError] = useState('')
   const [waiting, setWaiting] = useState(false)
+  const [pending, setPending] = useState(null)
+  const [recovery, setRecovery] = useState('')
+  const [resetOpen, setResetOpen] = useState(false)
+  const [resetTyped, setResetTyped] = useState(false)
+  const [resetRules, setResetRules] = useState(() => passwordChecks(''))
+  const [resetError, setResetError] = useState('')
+  const [resetWaiting, setResetWaiting] = useState(false)
+  const [resetCode, setResetCode] = useState('')
+  const [pendingReset, setPendingReset] = useState(null)
+  const dialog = useRef(null)
+  useEffect(() => {
+    if (!resetOpen) return
+    const node = dialog.current
+    node?.showModal()
+    return () => node?.close()
+  }, [resetOpen])
   async function submit(event) {
     event.preventDefault()
     if (waiting || checking) return
@@ -80,6 +97,7 @@ export default function Home({ checking, failed, legacyTag, signedIn }) {
       keepGuestChats: form.has('keepGuestChats'),
     }
     if (signup && !passwordChecks(args.password).valid) {
+      setTyped(true)
       setRules(passwordChecks(args.password))
       setError('Meet all five password requirements to continue.')
       return
@@ -97,10 +115,44 @@ export default function Home({ checking, failed, legacyTag, signedIn }) {
       const me = await api(legacyTag || '', signup ? 'signup' : 'login', args)
       if (!me.email || !me.sessionTag || !(me.sessionSeconds > 0))
         throw Error('Unable to open your account. Please reload and try again.')
-      signedIn(me)
+      if (me.recoveryCode) {
+        setPending(me)
+        setRecovery(me.recoveryCode)
+        setWaiting(false)
+      } else signedIn(me)
     } catch (e) {
       setError(e.message)
       setWaiting(false)
+    }
+  }
+  async function resetSubmit(event) {
+    event.preventDefault()
+    if (resetWaiting || checking) return
+    const form = new FormData(event.currentTarget)
+    const password = form.get('password')
+    const args = {
+      email: form.get('email').trim(),
+      code: form.get('code').trim(),
+      password,
+    }
+    if (!passwordChecks(password).valid) {
+      setResetTyped(true)
+      setResetRules(passwordChecks(password))
+      setResetError('Meet all five password requirements to continue.')
+      return
+    }
+    setResetError('')
+    setResetWaiting(true)
+    try {
+      const me = await api('', 'resetPassword', args)
+      if (!me.email || !me.sessionTag || !(me.sessionSeconds > 0))
+        throw Error('Unable to open your account. Please try again.')
+      setPendingReset(me)
+      setResetCode(me.recoveryCode || '')
+      setResetWaiting(false)
+    } catch (e) {
+      setResetError(e.message)
+      setResetWaiting(false)
     }
   }
   return (
@@ -169,10 +221,13 @@ export default function Home({ checking, failed, legacyTag, signedIn }) {
                     autoComplete={signup ? 'new-password' : 'current-password'}
                     minLength={8}
                     maxLength={256}
-                    aria-describedby={signup ? 'password-rules' : undefined}
+                    aria-describedby={
+                      signup && typed ? 'password-rules' : undefined
+                    }
                     onInput={
                       signup
                         ? (event) => {
+                            setTyped(true)
                             setRules(passwordChecks(event.currentTarget.value))
                             setError('')
                           }
@@ -192,7 +247,7 @@ export default function Home({ checking, failed, legacyTag, signedIn }) {
                     {visible ? <EyeOff size={19} /> : <Eye size={19} />}
                   </button>
                 </div>
-                {signup && (
+                {signup && typed && (
                   <>
                     <div id="password-rules" className="passwordRules">
                       <div role="status" aria-atomic="true">
@@ -262,9 +317,27 @@ export default function Home({ checking, failed, legacyTag, signedIn }) {
                   </label>
                 )}
                 {error && <p role="alert">{error}</p>}
+                {!signup && (
+                  <button
+                    type="button"
+                    className="link"
+                    disabled={waiting}
+                    onClick={() => {
+                      setResetError('')
+                      setResetCode('')
+                      setResetTyped(false)
+                      setResetRules(passwordChecks(''))
+                      setResetOpen(true)
+                    }}
+                  >
+                    Forgot password?
+                  </button>
+                )}
                 <button
                   className="primary"
-                  disabled={checking || waiting || (signup && !rules.valid)}
+                  disabled={
+                    checking || waiting || (signup && typed && !rules.valid)
+                  }
                 >
                   {checking
                     ? 'Checking session…'
@@ -285,6 +358,7 @@ export default function Home({ checking, failed, legacyTag, signedIn }) {
                   disabled={waiting}
                   onClick={() => {
                     setSignup(!signup)
+                    setTyped(false)
                     setRules(passwordChecks(''))
                     setVisible(false)
                     setError('')
@@ -295,7 +369,155 @@ export default function Home({ checking, failed, legacyTag, signedIn }) {
               </div>
             </>
           )}
+          {recovery && pending && (
+            <div className="recoveryNotice" role="status">
+              <h3>Save your recovery code</h3>
+              <p>
+                Use this code with “Forgot password?” if you ever forget your
+                password. It is shown only once and replaces your previous code.
+              </p>
+              <code className="recoveryCode">{recovery}</code>
+              <button
+                type="button"
+                className="primary"
+                onClick={() => {
+                  const me = pending
+                  setRecovery('')
+                  setPending(null)
+                  signedIn(me)
+                }}
+              >
+                I saved this code
+              </button>
+            </div>
+          )}
         </section>
+        {resetOpen && (
+          <dialog
+            className="recoveryDialog"
+            ref={dialog}
+            aria-labelledby="resetTitle"
+            onCancel={(e) => {
+              e.preventDefault()
+              if (!resetWaiting) setResetOpen(false)
+            }}
+          >
+            <div className="row">
+              <h2 id="resetTitle">Reset your password</h2>
+              <button
+                type="button"
+                onClick={() => setResetOpen(false)}
+                aria-label="Close"
+              >
+                <X />
+              </button>
+            </div>
+            {resetCode ? (
+              <>
+                <p>
+                  Your password was changed and other sessions were signed out.
+                  Save your new recovery code; it replaces the old one.
+                </p>
+                <code className="recoveryCode">{resetCode}</code>
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={() => {
+                    const me = pendingReset
+                    setResetOpen(false)
+                    setResetCode('')
+                    setPendingReset(null)
+                    signedIn(me)
+                  }}
+                >
+                  Continue to Genie
+                </button>
+              </>
+            ) : (
+              <>
+                <p>
+                  Enter your email, the one-time recovery code from sign-up or
+                  your last reset, and a new password.
+                </p>
+                <form onSubmit={resetSubmit} aria-busy={resetWaiting}>
+                  <label>
+                    Email
+                    <input
+                      type="email"
+                      name="email"
+                      autoComplete="username"
+                      maxLength={254}
+                      required
+                    />
+                  </label>
+                  <label>
+                    Recovery code
+                    <input
+                      name="code"
+                      autoComplete="off"
+                      placeholder="XXXX-XXXX-XXXX-XXXX"
+                      minLength={12}
+                      maxLength={64}
+                      required
+                    />
+                  </label>
+                  <label>
+                    New password
+                    <input
+                      type="password"
+                      name="password"
+                      autoComplete="new-password"
+                      minLength={8}
+                      maxLength={256}
+                      onInput={(event) => {
+                        setResetTyped(true)
+                        setResetRules(passwordChecks(event.currentTarget.value))
+                        setResetError('')
+                      }}
+                      required
+                    />
+                  </label>
+                  {resetTyped && (
+                    <div className="passwordRules" role="status" aria-atomic="true">
+                      <div>
+                        Password strength{' '}
+                        <strong data-level={resetRules.strength}>
+                          {resetRules.strength}
+                        </strong>
+                      </div>
+                      <ul>
+                        {resetRules.checks.map(([label, met]) => {
+                          const Icon = met ? CheckCircle2 : Circle
+                          return (
+                            <li key={label} className={met ? 'met' : ''}>
+                              <Icon size={14} aria-hidden="true" />
+                              <span className="ruleStatus">
+                                {met ? 'Met' : 'Missing'}{' '}
+                              </span>
+                              {label}
+                            </li>
+                          )
+                        })}
+                      </ul>
+                    </div>
+                  )}
+                  {resetError && <p role="alert">{resetError}</p>}
+                  <button
+                    type="submit"
+                    className="primary"
+                    disabled={
+                      checking ||
+                      resetWaiting ||
+                      (resetTyped && !resetRules.valid)
+                    }
+                  >
+                    {resetWaiting ? 'Please wait…' : 'Change password'}
+                  </button>
+                </form>
+              </>
+            )}
+          </dialog>
+        )}
       </div>
     </div>
   )

@@ -192,6 +192,92 @@ class SessionControls(unittest.TestCase):
             self.assertEqual(response.status_code, 429)
             hasher.verify.assert_not_called()
 
+    def test_password_reset_uses_single_use_recovery_code_and_revokes_sessions(self):
+        email = secrets.token_hex(10) + "@example.test"
+        old_password = "Aa1!" + secrets.token_hex(8)
+        new_password = "Bb2@" + secrets.token_hex(8)
+        third_password = "Cc3#" + secrets.token_hex(8)
+        signup = client.post(
+            "/api/signup",
+            json={
+                "email": email,
+                "password": old_password,
+                "profile": {"city": "Chennai", "diet": "veg"},
+            },
+        )
+        self.assertEqual(signup.status_code, 200)
+        old_token = signup.json()["token"]
+        code = signup.json()["recoveryCode"]
+        self.assertRegex(code, r"^[0-9A-F]{4}(?:-[0-9A-F]{4}){3}$")
+        with api.store.database().connection() as db:
+            stored = db.execute(
+                "select recovery_digest from accounts where email=%s", (email,)
+            ).fetchone()[0]
+        self.assertNotEqual(stored, code)
+        self.assertEqual(stored, api.store.recovery_digest(code))
+
+        unknown = client.post(
+            "/api/password/reset",
+            json={
+                "email": secrets.token_hex(10) + "@example.test",
+                "code": code,
+                "password": new_password,
+            },
+        )
+        self.assertEqual(unknown.status_code, 401)
+        self.assertEqual(
+            unknown.json()["detail"], "Invalid email or recovery code"
+        )
+        weak = client.post(
+            "/api/password/reset",
+            json={"email": email, "code": code, "password": "weakpassword"},
+        )
+        self.assertEqual(weak.status_code, 422)
+
+        changed = client.post(
+            "/api/password/reset",
+            json={"email": email, "code": code.lower(), "password": new_password},
+        )
+        self.assertEqual(changed.status_code, 200)
+        new_token = changed.json()["token"]
+        next_code = changed.json()["recoveryCode"]
+        self.assertNotEqual(next_code, code)
+        self.assertEqual(
+            client.get("/api/me", headers={"Authorization": "Bearer " + old_token}).status_code,
+            401,
+        )
+        self.assertEqual(
+            client.get("/api/me", headers={"Authorization": "Bearer " + new_token}).status_code,
+            200,
+        )
+        self.assertEqual(
+            client.post(
+                "/api/login", json={"email": email, "password": old_password}
+            ).status_code,
+            401,
+        )
+        self.assertEqual(
+            client.post(
+                "/api/login", json={"email": email, "password": new_password}
+            ).status_code,
+            200,
+        )
+        # The old recovery code cannot be reused; the rotated one works once.
+        self.assertEqual(
+            client.post(
+                "/api/password/reset",
+                json={"email": email, "code": code, "password": third_password},
+            ).status_code,
+            401,
+        )
+        self.assertEqual(
+            client.post(
+                "/api/password/reset",
+                json={"email": email, "code": next_code, "password": third_password},
+            ).status_code,
+            200,
+        )
+
     def test_account_and_policy_fields_cannot_be_submitted_with_approval(self):
         h = login()
         for extra in (

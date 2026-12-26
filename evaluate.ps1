@@ -26,7 +26,7 @@ try {
     node evals/eval.mjs
     if ($LASTEXITCODE) { throw 'Eval execution failed' }
 } finally {
-    if ($api -and !$api.HasExited) { $api.Kill($true) }
+    if ($api -and !$api.HasExited) { $api.Kill(); $api.WaitForExit() }
     $env:TWIGGY_DB=$oldDB
     $env:TWIGGY_API=$oldAPI
 }

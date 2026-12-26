@@ -46,7 +46,7 @@ Use the same Windows account for setup and subsequent starts. Startup restricts 
 
 ## Walkthrough
 
-1. Open the homepage and choose **Create account** or **Sign in**. New users can choose a city, diet and optional delivery label. Use a test email and a unique password of at least 8 characters with uppercase and lowercase letters, a number and a special character. After sign-in, open **Edit preferences** to set allergens, the maximum bill and delivery coordinates. ETA starts from the city centre by default.
+1. Open the homepage and choose **Create account** or **Sign in**. New users can choose a city, diet and optional delivery label. Use a test email and a unique password of at least 8 characters with uppercase and lowercase letters, a number and a special character. Save the recovery code shown once after account creation. Use **Forgot password?** with that code to set a new password and get a replacement code; a reset signs out existing sessions. After sign-in, open **Edit preferences** to set allergens, the maximum bill and delivery coordinates. ETA starts from the city centre by default.
 2. Try **Non-veg** with a ₹5,000 maximum in Chennai. Ask for “spicy food under ₹300”, choose a card and try “make it two”. The first edit that takes the bill to ₹300 or more shows the proposed total including tax and delivery. Cancel to keep the cart unchanged or allow the saved ₹5,000 maximum for the full cart. Suggestions still follow the ₹300 search limit. You must approve the final bill separately.
 3. Use **Review order** and inspect the destination, prices, delivery, tax and ETA. Say “yes” to approve the exact bill within 180 seconds. Above ₹2,000 a second acknowledgement is required. Watch status advance or cancel before preparation.
 4. To change diet, budget, allergens or address mid-chat, use **Edit preferences** above the conversation. On narrow screens tap the diet and price control. You can also type “change my food preferences”. The form includes diet and exclusions from the chat. Saving replaces search filters and keeps the conversation and compatible items. Review the list before agreeing to remove any incompatible dishes.
@@ -164,7 +164,7 @@ Keep the model running. From a second PowerShell 7 terminal run the following ag
 ```powershell
 & .venv/Scripts/python.exe -m unittest discover -s tests/python -t .
 ./evaluate.ps1
-node --test tests/node/security.test.mjs
+node --test tests/node/security.test.mjs tests/node/layout.test.mjs tests/node/p2-chat.test.mjs
 node tests/node/web-smoke.mjs
 node tests/node/group-smoke.mjs
 ```

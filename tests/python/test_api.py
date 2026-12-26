@@ -17,12 +17,20 @@ from fastapi.testclient import TestClient
 
 from backend import main as api
 from backend.commerce import DATA, IST, available
+from backend.store import CENTRES
 
 client = TestClient(api.app)
 
 
 def login(**kwargs):
-    profile = dict(city="Bengaluru", diet="veg", lat=13.04221, lng=77.61355)
+    city = kwargs.get("city", "Bengaluru")
+    center_lat, center_lng = CENTRES[city]
+    profile = {
+        "city": city,
+        "diet": "veg",
+        "lat": center_lat + 0.07061,
+        "lng": center_lng + 0.01895,
+    }
     response = client.post(
         "/api/signup",
         json={
@@ -275,7 +283,7 @@ class GuardrailTests(unittest.TestCase):
             client.post("/api/orders", headers=self.a, json=latest).status_code, 409
         )
 
-    def test_clear_search_preserves_cart_diet_exclusions_and_saved_budget(self):
+    def test_clear_search_removes_temporary_filters_but_keeps_saved_constraints(self):
         self.a = login(diet="all", budget=5000)
         self.quote()
         filters = dict(diet="veg", avoid=["peanut"], spice=1, eta=10, cap=29999)
@@ -289,8 +297,12 @@ class GuardrailTests(unittest.TestCase):
 
         self.assertEqual(clear(version - 1).status_code, 409)
         after = clear(version).json()
-        self.assertEqual(after["limits"], {"diet": "veg", "avoid": ["peanut"]})
+        # Temporary chat filters are cleared. Saved diet/allergen constraints remain
+        # in the account profile and are still enforced server-side.
+        self.assertEqual(after["limits"], {})
         self.assertEqual(after["profile"]["budget"], 5000)
+        self.assertEqual(after["profile"]["diet"], "all")
+        self.assertEqual(after["profile"]["allergens"], [])
         self.assertEqual(before["cart"]["items"], after["cart"]["items"])
         self.assertFalse(after["cart"]["conflicts"])
         self.assertEqual(clear(version).status_code, 409)
@@ -323,6 +335,24 @@ class GuardrailTests(unittest.TestCase):
             json=dict(original["profile"], address="   "),
         )
         self.assertEqual(response.status_code, 422)
+        self.assertEqual(original, self.state())
+
+    def test_budget_is_bounded_and_coordinates_match_delivery_city(self):
+        original = self.state()
+        for budget in (-50, 0, 100001):
+            response = client.put(
+                "/api/profile",
+                headers=self.a,
+                json=dict(original["profile"], budget=budget),
+            )
+            self.assertEqual(response.status_code, 422, budget)
+        for lat, lng in ((19.076, 72.8777), (13.04221, 88.0)):
+            response = client.put(
+                "/api/profile",
+                headers=self.a,
+                json=dict(original["profile"], lat=lat, lng=lng),
+            )
+            self.assertEqual(response.status_code, 422, (lat, lng))
         self.assertEqual(original, self.state())
 
     def test_cancel_is_idempotent_and_other_order_stays_active(self):
